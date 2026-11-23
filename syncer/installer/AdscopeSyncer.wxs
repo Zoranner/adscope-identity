@@ -36,7 +36,7 @@
             Type="ownProcess"
             ErrorControl="normal"
             Account="NT AUTHORITY\NetworkService"
-            Arguments="--service --runtime-dir &quot;[SyncerRuntimeDirectory]&quot;" />
+            Arguments="--service --runtime-dir &quot;[CommonAppDataFolder]Adscope Syncer&quot;" />
           <ServiceControl
             Id="SyncerServiceControl"
             Name="AdscopeSyncer"
@@ -152,7 +152,7 @@
     <CustomAction
       Id="SetSyncerConfigCommand"
       Property="WriteSyncerConfig"
-      Value="--configure --runtime-dir &quot;[SyncerRuntimeDirectory]&quot; --core-url &quot;[CORE_URL]&quot; --domain &quot;[DIRECTORY_DOMAIN_ID]&quot; --syncer-access-key &quot;[SYNCER_ACCESS_KEY]&quot; --ldap &quot;[DOMAIN_CONTROLLER_LDAP_URL]&quot; --legacy-users &quot;[MATCH_LEGACY_USERS_BY_USERNAME]&quot;" />
+      Value="--configure --runtime-dir &quot;[CommonAppDataFolder]Adscope Syncer&quot; --core-url &quot;[CORE_URL]&quot; --domain &quot;[DIRECTORY_DOMAIN_ID]&quot; --syncer-access-key &quot;[SYNCER_ACCESS_KEY]&quot; --ldap &quot;[DOMAIN_CONTROLLER_LDAP_URL]&quot; --legacy-users &quot;[MATCH_LEGACY_USERS_BY_USERNAME]&quot;" />
     <CustomAction
       Id="WriteSyncerConfig"
       FileRef="SyncerExecutable"
