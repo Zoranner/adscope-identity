@@ -212,7 +212,7 @@ Core 以 Docker 镜像发布到 GHCR，只包含 API/OIDC，Compose 使用固定
 - MFA、登录限流或账号锁定。
 - OIDC 审计事件、按管理员身份的操作审计。
 - JWKS 新旧密钥重叠、HSM/KMS 签名。
-- PostgreSQL、多副本 Core、数据库主备。
+- PostgreSQL 高可用、多副本 Core、数据库主备。
 - `groups`、`roles`、`email_verified` 等扩展声明。
 - 通过 Portal 本地签发 Token，或在 Core 故障时由 Portal 兜底认证。
 
