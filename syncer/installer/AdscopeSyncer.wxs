@@ -88,7 +88,7 @@
 
       <Dialog Id="SyncerConfigDlg" Width="370" Height="270" Title="Adscope Syncer 配置">
         <Control Id="Title" Type="Text" X="15" Y="6" Width="340" Height="15" Transparent="yes" NoPrefix="yes" Text="Adscope Syncer 配置" />
-        <Control Id="Description" Type="Text" X="25" Y="23" Width="320" Height="28" Transparent="yes" NoPrefix="yes" Text="填写 Core 地址、域标识、Syncer key 和域控制器 LDAP 地址。四项均为必填。" />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="320" Height="28" Transparent="yes" NoPrefix="yes" Text="填写 Core 地址、域标识、Syncer 访问密钥和域控制器 LDAP 地址。四项均为必填。" />
         <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="WixUI_Bmp_Banner" />
         <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="373" Height="0" />
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="373" Height="0" />
@@ -99,7 +99,7 @@
         <Control Id="DomainIdLabel" Type="Text" X="20" Y="98" Width="320" Height="15" NoPrefix="yes" Text="域标识" />
         <Control Id="DomainId" Type="Edit" X="20" Y="114" Width="320" Height="18" Property="DIRECTORY_DOMAIN_ID" Text="[DIRECTORY_DOMAIN_ID]" />
 
-        <Control Id="SyncerKeyLabel" Type="Text" X="20" Y="138" Width="320" Height="15" NoPrefix="yes" Text="Syncer key" />
+        <Control Id="SyncerKeyLabel" Type="Text" X="20" Y="138" Width="320" Height="15" NoPrefix="yes" Text="Syncer 访问密钥" />
         <Control Id="SyncerKey" Type="Edit" X="20" Y="154" Width="320" Height="18" Property="SYNCER_ACCESS_KEY" Password="yes" Text="[SYNCER_ACCESS_KEY]" />
 
         <Control Id="LdapUrlLabel" Type="Text" X="20" Y="178" Width="320" Height="15" NoPrefix="yes" Text="域控制器 LDAP 地址（必须为 ldap://，例如 ldap://dc01.example.com:389）" />
