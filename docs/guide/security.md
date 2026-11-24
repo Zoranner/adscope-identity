@@ -12,11 +12,11 @@
 
 OIDC 使用独立 RSA 私钥签发 RS256 ID token 和 access token。私钥至少为 2048 位，通过受限文件提供给 Core，不写入仓库、`.env`、环境变量、容器镜像或日志。OIDC 私钥只用于 token 签名，不是 Portal 使用的 TLS 证书。
 
-Syncer key 按域独立保存，是 Syncer `.env` 中唯一的同步秘密；运行时不得写入日志、错误响应或配置仓库。Syncer 不保存 LDAP bind DN 或 LDAP 密码。
+Syncer 访问密钥按域独立保存，是 Syncer `.env` 中唯一的同步秘密；运行时不得写入日志、错误响应或配置仓库。Syncer 不保存 LDAP bind DN 或 LDAP 密码。
 
 ## SSO 会话
 
-用户登录成功后，Core 设置 `adscope_sso` Cookie，用于浏览器内的 OIDC 授权流程。Cookie 使用 `HttpOnly`、`Secure`、`SameSite=Lax` 和 `Path=/`，内容由 `SESSION_KEY` 签名。SSO Cookie 不替代普通用户 Bearer token、管理会话 Cookie 或 Syncer key，也不能用于 `/api/me/*`、`/api/admin/*` 或 Syncer 接口。
+用户登录成功后，Core 设置 `adscope_sso` Cookie，用于浏览器内的 OIDC 授权流程。Cookie 使用 `HttpOnly`、`Secure`、`SameSite=Lax` 和 `Path=/`，内容由 `SESSION_KEY` 签名。SSO Cookie 不替代普通用户 Bearer token、管理会话 Cookie 或 Syncer 访问密钥，也不能用于 `/api/me/*`、`/api/admin/*` 或 Syncer 接口。
 
 授权确认提交使用短期 CSRF token，并绑定登录用户和完整授权请求。`SameSite=Lax` 不能替代这项校验。
 

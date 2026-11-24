@@ -6,7 +6,7 @@ Core、Portal 和 Syncer 是三个独立部署单元，部署方式不同：
 
 - Core 使用 [deploy/core/docker-compose.yml](../../deploy/core/docker-compose.yml) 作为 Docker 服务。复制 [deploy/core/.env.example](../../deploy/core/.env.example) 为 `deploy/core/.env`，替换所有占位值后通过 Compose 启动。
 - Portal 使用 `ghcr.io/zoranner/adscope-portal:<version>` 镜像，每个 Portal 一个容器，环境变量和 TLS 证书分别配置。每个 Portal 复制 [deploy/portal/.env.example](../../deploy/portal/.env.example) 为 `.env`，按 [deploy/portal/README.md](../../deploy/portal/README.md) 在各自部署主机启动；完整变量说明见 [portal/README.md](../../portal/README.md)，镜像构建见本文 Portal 容器一节。
-- Syncer 作为 MSI 安装包运行。双击安装时在配置向导中填写 Core 地址、域标识、Syncer key 和域控制器 LDAP 地址；也可以使用 MSI 参数静默安装。安装完成后注册并启动 Windows 服务。
+- Syncer 作为 MSI 安装包运行。双击安装时在配置向导中填写 Core 地址、域标识、Syncer 访问密钥和域控制器 LDAP 地址；也可以使用 MSI 参数静默安装。安装完成后注册并启动 Windows 服务。
 
 同一 Docker 主机上的 Core 和 Portal 如需通过服务名互相访问，可以加入预先创建的外部 Docker 网络 `adscope`：
 
@@ -222,7 +222,7 @@ Portal 终止 TLS 时会看到密码、Cookie、client secret 和 Token 响应�
 
 ## 域配置初始化
 
-域配置变更属于受控运维动作，应通过受保护管理入口维护。测试或部署初始化可以通过受控初始化脚本预置域记录，并写入 Syncer key 摘要。
+域配置变更属于受控运维动作，应通过受保护管理入口维护。测试或部署初始化可以通过受控初始化脚本预置域记录，并写入 Syncer 访问密钥摘要。
 
 直接数据库写入只适用于初始化，不作为普通管理后台入口。
 
@@ -257,7 +257,7 @@ Syncer 在运行目录下自动维护 `adscope-syncer-state.json`。文件无法
 
 - 主服务放在 TLS 后面，凭据响应禁止明文 HTTP。
 - 生产环境配置本机高熵密码加密密钥。
-- `PASSWORD_ENCRYPTION_KEY`、`SESSION_KEY`、`MANAGEMENT_TOKEN`、`PORTAL_ACCESS_KEYS`/`PORTAL_ACCESS_KEY` 和 Syncer key 通过受限 `.env`、系统环境变量、Windows DPAPI 或等价机制注入；OIDC 私钥通过只读文件挂载。
+- `PASSWORD_ENCRYPTION_KEY`、`SESSION_KEY`、`MANAGEMENT_TOKEN`、`PORTAL_ACCESS_KEYS`/`PORTAL_ACCESS_KEY` 和 Syncer 访问密钥通过受限 `.env`、系统环境变量、Windows DPAPI 或等价机制注入；OIDC 私钥通过只读文件挂载。
 - 管理面通过内网 Portal 访问，外网 Portal 关闭管理；管理凭证仍需独立保护，不能把 `/api/admin/*` 暴露给普通用户 token。
 - 前端静态文件由 Portal 镜像托管，Core 不提供前端，不单独开放 Nuxt 开发服务。
 - 外网入口必须在外网 Portal 或前置 WAF 提供登录限流；当前 Core 没有 MFA、登录锁定和 OIDC 审计。

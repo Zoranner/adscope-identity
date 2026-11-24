@@ -123,7 +123,7 @@ Core 内部按职责分为：
 - 普通用户 Bearer token：只用于 `/api/me/*`。
 - `adscope_sso` Cookie：只用于浏览器 OIDC 授权流程。
 - `adscope_management` Cookie：只用于管理面，写操作还需要 CSRF 请求头。
-- Syncer key：按域绑定，只用于 `/api/syncer/*`。
+- Syncer 访问密钥：按域绑定，只用于 `/api/syncer/*`。
 - OIDC ID Token 和 access token：ID Token 用于依赖方确认人员，access token 只用于 `/oauth2/userinfo`。
 
 管理面没有管理员账号、角色或审批流。部署级 `MANAGEMENT_TOKEN` 只用于建立 8 小时管理会话，浏览器不持久化该 token。
@@ -175,7 +175,7 @@ Core 保存以下当前事实：
 
 - OU 树、用户目录、组和组成员。
 - 当前密码 verifier 和受保护密码材料。
-- 域配置、Syncer key 摘要和各域 applied revision。
+- 域配置、Syncer 访问密钥摘要和各域 applied revision。
 - OIDC 客户端配置和等待兑换的一次性授权码。
 
 浏览器 SSO、管理会话、ID Token 和 access token 都是无状态签名数据。数据库不保存会话、Token、历史同意、授权历史或审计事件。

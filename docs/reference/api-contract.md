@@ -9,7 +9,7 @@ API 按调用身份分组：
 - `/.well-known/openid-configuration` 和 `/oauth2/*` 用于预登记客户端发起 OIDC 登录。
 - `/api/oauth2/authorize/context` 只向持有有效 SSO Cookie 的确认页返回本次授权上下文。
 - `/api/admin/*` 用于受保护管理入口，写入 Core 目录和域配置事实。
-- `/api/syncer/*` 用于域内 Syncer 同步，必须通过域绑定的 Syncer key 鉴权。
+- `/api/syncer/*` 用于域内 Syncer 同步，必须通过域绑定的 Syncer 访问密钥鉴权。
 
 Core 数据库是 API 写入的唯一事实源。普通用户、管理员和 Syncer 都不直接写 AD；AD 写入只由域内 Syncer 通过同步协议执行。
 
@@ -28,7 +28,7 @@ Core 数据库是 API 写入的唯一事实源。普通用户、管理员和 Syn
 | `409 Conflict` | 请求与唯一约束、revision 或状态规则冲突。 |
 | `500 Internal Server Error` | 服务端持久化、密码加密或外部依赖错误。 |
 
-密码明文、密码密文和 Syncer key 明文不得出现在普通查询响应、错误响应或日志中。
+密码明文、密码密文和 Syncer 访问密钥明文不得出现在普通查询响应、错误响应或日志中。
 
 ## 普通用户接口
 
@@ -553,11 +553,28 @@ X-ADSCOPE-CSRF-Token: <csrf_token>
 }
 ```
 
-域 ID 已存在时返回 `409 Conflict`，原域配置、Syncer key 摘要和 applied revision 保持不变。
+域 ID 已存在时返回 `409 Conflict`，原域配置、Syncer 访问密钥摘要和 applied revision 保持不变。
 
-`PATCH /api/admin/domains/{domain_id}` 更新域名称、启用状态、镜像根、隔离 OU、UPN 后缀、工号属性和受管组标识属性，并保留域已有的目录与凭据 applied revision。
+`PATCH /api/admin/domains/{domain_id}` 更新域名称、启用状态、镜像根、隔离 OU、UPN 后缀、工号属性和受管组标识属性，保留域已有的目录与凭据 applied revision，也保留现有 Syncer 访问密钥。响应只返回更新后的域：
 
-创建或修改域成功时，Core 从系统安全随机源生成新的 32 字节 Syncer key，只持久化其摘要。明文 key 只在本次响应中返回，响应包含 `Cache-Control: no-store`：
+```json
+{
+  "domain": {
+    "id": "domain-a",
+    "name": "A 域",
+    "enabled": true,
+    "mirror_root_dn": "OU=Mirror,DC=a,DC=example,DC=com",
+    "quarantine_ou_dn": "OU=Quarantine,DC=a,DC=example,DC=com",
+    "upn_suffix": "a.example.com",
+    "employee_id_attribute": "employeeID",
+    "managed_group_id_attribute": "adminDescription",
+    "applied_directory_revision": 0,
+    "applied_credential_revision": 0
+  }
+}
+```
+
+创建域成功时，Core 从系统安全随机源生成新的 32 字节 Syncer 访问密钥，只持久化其摘要。明文密钥只在本次响应中返回，响应包含 `Cache-Control: no-store`：
 
 ```json
 {
@@ -577,7 +594,9 @@ X-ADSCOPE-CSRF-Token: <csrf_token>
 }
 ```
 
-创建和修改请求不得携带 `syncer_key` 或 `syncer_key_hash`，携带这些未定义字段时返回 `422 Unprocessable Entity`。修改域会立即替换原 Syncer key。管理员必须把本次响应中的新 key 配置到对应 Syncer 的 `SYNCER_ACCESS_KEY`。域列表及其他查询响应不返回 Syncer key 或其摘要。
+`POST /api/admin/domains/{domain_id}/syncer-key` 重置该域的 Syncer 访问密钥。重置会立即替换原密钥，旧密钥随即失效；响应返回更新后的域和新的明文密钥，同样包含 `Cache-Control: no-store`。管理员必须把响应中的新密钥配置到对应 Syncer 的 `SYNCER_ACCESS_KEY`。
+
+创建和更新请求不得携带 `syncer_key` 或 `syncer_key_hash`，携带这些未定义字段时返回 `422 Unprocessable Entity`。域列表及其他查询响应不返回 Syncer 访问密钥或其摘要。
 
 ### OU 管理
 
@@ -708,10 +727,10 @@ rebuild 由 Syncer 请求中的 `rebuild_directory` 和 `rebuild_credentials` �
 所有 Syncer 接口必须携带：
 
 ```text
-x-adscope-syncer-key: <syncer-key>
+x-adscope-syncer-key: <syncer-access-key>
 ```
 
-服务端按请求 `domain_id` 校验 `domains.connector_key_hash`（历史物理列名，保存 Syncer key 摘要）。未知域、错误 key 或缺少 key 返回 `401 Unauthorized`，域被禁用返回 `403 Forbidden`。
+服务端按请求 `domain_id` 校验 `domains.connector_key_hash`（历史物理列名，保存 Syncer 访问密钥摘要）。未知域、错误密钥或缺少密钥返回 `401 Unauthorized`，域被禁用返回 `403 Forbidden`。
 
 ### Syncer 同步
 

@@ -26,11 +26,11 @@ Core 使用内置 XChaCha20-Poly1305 加密密码材料，并通过本机受保�
 
 自动化测试只能验证协议、编码、映射和错误处理，不能替代 TLS、日志链路、Portal 缓存和真实域控权限验收。
 
-## Syncer Key
+## Syncer 访问密钥
 
-`domains.connector_key_hash` 是历史物理列名，保存 Syncer key 的 `sha256:` 摘要，不保存明文 key。请求时服务端对 `x-adscope-syncer-key` 做同样摘要，并使用常量时间比较。
+`domains.connector_key_hash` 是历史物理列名，保存 Syncer 访问密钥的 `sha256:` 摘要，不保存明文密钥。请求时服务端对 `x-adscope-syncer-key` 做同样摘要，并使用常量时间比较。
 
-Syncer key 是域绑定共享密钥。部署时应通过 Windows DPAPI、Secret Manager、受限配置文件或等价机制保存 Syncer key。Syncer key 不得进入日志、错误响应或配置仓库。
+Syncer 访问密钥是域绑定共享密钥。部署时应通过 Windows DPAPI、Secret Manager、受限配置文件或等价机制保存 Syncer 访问密钥。Syncer 访问密钥不得进入日志、错误响应或配置仓库。
 
 ## 普通用户会话
 
@@ -56,7 +56,7 @@ Syncer key 是域绑定共享密钥。部署时应通过 Windows DPAPI、Secret 
 
 ## OIDC 身份与 issuer
 
-Core OIDC 复用现有用户名和密码校验，不复制账号或身份资料。OIDC `sub` 使用用户 `employee_id`；`profile`、`email` 和 `phone` 声明从用户表读取。OIDC access token 只授权访问 `/oauth2/userinfo`，不能代替普通用户 Bearer token、管理会话 Cookie 或 Syncer key。
+Core OIDC 复用现有用户名和密码校验，不复制账号或身份资料。OIDC `sub` 使用用户 `employee_id`；`profile`、`email` 和 `phone` 声明从用户表读取。OIDC access token 只授权访问 `/oauth2/userinfo`，不能代替普通用户 Bearer token、管理会话 Cookie 或 Syncer 访问密钥。
 
 `OIDC_ISSUERS` 是 Core 接受的 Portal issuer 白名单。每一项必须是仅包含 HTTPS scheme、host 和可选端口的外部 origin，不接受 userinfo、业务路径、query 或 fragment。Host 统一小写、去掉末尾点和默认 `:443`，非默认端口保留。Core 自己的后端地址不加入白名单，直接访问其 discovery、JWKS、authorize、token 或 userinfo 返回 `404`。Portal 用 `PUBLIC_ISSUER` 覆盖转发 Host，Core 不信任客户端 Host、`Forwarded` 或 `X-Forwarded-Host`。
 

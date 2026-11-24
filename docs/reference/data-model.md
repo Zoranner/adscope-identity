@@ -161,7 +161,7 @@ OIDC 客户端记录在全局范围内维护，不绑定 issuer；同一个客�
 | `upn_suffix` | 该域 UPN 后缀。 |
 | `employee_id_attribute` | AD 中保存工号的属性名。 |
 | `managed_group_id_attribute` | AD 受管组对象中保存 Core 组标识的属性名，默认 `adminDescription`。 |
-| `connector_key_hash` | 历史物理列名；保存 Syncer key 摘要，不保存明文 key。 |
+| `connector_key_hash` | 历史物理列名；保存 Syncer 访问密钥摘要，不保存明文密钥。 |
 | `applied_directory_revision` | 该域已确认应用的目录 revision。 |
 | `applied_credential_revision` | 该域已确认应用的凭据 revision。 |
 
