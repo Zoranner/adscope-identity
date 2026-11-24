@@ -548,22 +548,40 @@ async fn management_cookie_session_restores_protects_writes_and_logs_out() {
 }
 
 #[tokio::test]
-async fn admin_routes_do_not_expose_syncer_key_rotation() {
+async fn admin_routes_reset_syncer_key_and_invalidate_old_key() {
     let TestApp { app, .. } = test_app().await;
 
     let response = app
+        .clone()
         .oneshot(
             Request::builder()
                 .method(Method::POST)
                 .uri("/api/admin/domains/domain-a/syncer-key")
-                .header("authorization", format!("Bearer {MANAGEMENT_TOKEN}"))
+                .header("cookie", management_session_cookie())
+                .header("x-adscope-csrf-token", MANAGEMENT_CSRF_TOKEN)
                 .body(Body::empty())
                 .unwrap(),
         )
         .await
-        .expect("syncer key response");
+        .expect("syncer access key response");
 
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers().get("cache-control").unwrap(), "no-store");
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let new_syncer_key = body["syncer_key"].as_str().unwrap();
+    assert_eq!(new_syncer_key.len(), 64);
+    assert!(
+        new_syncer_key
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    );
+    assert_ne!(new_syncer_key, SYNCER_KEY);
+
+    let old_key_sync = request_with_syncer_key(&app, SYNCER_KEY).await;
+    assert_eq!(old_key_sync.status(), StatusCode::UNAUTHORIZED);
+    let new_key_sync = request_with_syncer_key(&app, new_syncer_key).await;
+    assert_eq!(new_key_sync.status(), StatusCode::OK);
 }
 
 #[tokio::test]
@@ -774,7 +792,7 @@ async fn creating_duplicate_domain_returns_conflict_without_changing_existing_do
 }
 
 #[tokio::test]
-async fn updating_domain_regenerates_syncer_key_and_preserves_applied_revisions() {
+async fn updating_domain_preserves_syncer_key_and_applied_revisions() {
     let TestApp { app, repository } = test_app().await;
     let old_syncer_key = "domain-rekey-old-syncer-key";
     repository
@@ -819,20 +837,10 @@ async fn updating_domain_regenerates_syncer_key_and_preserves_applied_revisions(
     assert_eq!(body["domain"]["name"], "Domain Rekey Updated");
     assert_eq!(body["domain"]["applied_directory_revision"], 12);
     assert_eq!(body["domain"]["applied_credential_revision"], 34);
-
-    let new_syncer_key = body["syncer_key"].as_str().unwrap();
-    assert_eq!(new_syncer_key.len(), 64);
-    assert!(
-        new_syncer_key
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    );
-    assert_ne!(new_syncer_key, old_syncer_key);
+    assert!(body.get("syncer_key").is_none());
 
     let old_key_sync = request_domain_with_syncer_key(&app, "domain-rekey", old_syncer_key).await;
-    assert_eq!(old_key_sync.status(), StatusCode::UNAUTHORIZED);
-    let new_key_sync = request_domain_with_syncer_key(&app, "domain-rekey", new_syncer_key).await;
-    assert_eq!(new_key_sync.status(), StatusCode::OK);
+    assert_eq!(old_key_sync.status(), StatusCode::OK);
 
     let stored_domain = repository
         .get_domain("domain-rekey")
@@ -840,10 +848,6 @@ async fn updating_domain_regenerates_syncer_key_and_preserves_applied_revisions(
         .unwrap()
         .unwrap();
     assert_eq!(
-        stored_domain.syncer_key_hash,
-        syncer_key_hash(new_syncer_key)
-    );
-    assert_ne!(
         stored_domain.syncer_key_hash,
         syncer_key_hash(old_syncer_key)
     );
@@ -1359,12 +1363,11 @@ async fn admin_routes_manage_domains_directory_users_groups_and_sync_status() {
     )
     .await;
     assert_eq!(patched_domain["domain"]["name"], "Domain B Updated");
-    let patched_syncer_key = patched_domain["syncer_key"].as_str().unwrap();
-    assert_ne!(patched_syncer_key, created_syncer_key);
+    assert!(patched_domain.get("syncer_key").is_none());
     let stored_domain = repository.get_domain("domain-b").await.unwrap().unwrap();
     assert_eq!(
         stored_domain.syncer_key_hash,
-        syncer_key_hash(patched_syncer_key)
+        syncer_key_hash(created_syncer_key)
     );
 
     let root_ou = admin_json(

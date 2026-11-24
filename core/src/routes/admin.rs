@@ -25,6 +25,10 @@ pub(super) fn routes() -> Router<AppState> {
     Router::new()
         .route("/admin/domains", get(list_domains).post(create_domain))
         .route("/admin/domains/{domain_id}", patch(update_domain))
+        .route(
+            "/admin/domains/{domain_id}/syncer-key",
+            post(reset_domain_syncer_key),
+        )
         .route("/admin/ous/tree", get(list_organizational_units))
         .route("/admin/ous", post(create_organizational_unit))
         .route(
@@ -79,7 +83,7 @@ async fn create_domain(
     headers: HeaderMap,
     State(state): State<AppState>,
     Json(request): Json<CreateDomainRequest>,
-) -> Result<(HeaderMap, Json<DomainMutationResponse>), ApiError> {
+) -> Result<(HeaderMap, Json<DomainKeyResponse>), ApiError> {
     authorize_management_write(&headers, &state)?;
     let syncer_key = generate_syncer_key();
     let domain = state
@@ -107,7 +111,7 @@ async fn create_domain(
         .map_err(|_| ApiError::Persistence)?
         .ok_or(ApiError::Conflict)?;
 
-    Ok(domain_mutation_response(domain, syncer_key))
+    Ok(domain_key_response(domain, syncer_key))
 }
 
 async fn update_domain(
@@ -115,9 +119,8 @@ async fn update_domain(
     State(state): State<AppState>,
     Path(domain_id): Path<String>,
     Json(request): Json<DomainPatchRequest>,
-) -> Result<(HeaderMap, Json<DomainMutationResponse>), ApiError> {
+) -> Result<(HeaderMap, Json<DomainUpdateResponse>), ApiError> {
     authorize_management_write(&headers, &state)?;
-    let syncer_key = generate_syncer_key();
     let domain = state
         .repository
         .update_domain(
@@ -134,14 +137,37 @@ async fn update_domain(
                 managed_group_id_attribute: request.managed_group_id_attribute.map(|value| {
                     attribute_or_default(Some(value), DEFAULT_MANAGED_GROUP_ID_ATTRIBUTE)
                 }),
-                syncer_key_hash: Some(syncer_key_hash(&syncer_key)),
+                syncer_key_hash: None,
             },
         )
         .await
         .map_err(|_| ApiError::Persistence)?
         .ok_or(ApiError::NotFound)?;
 
-    Ok(domain_mutation_response(domain, syncer_key))
+    Ok(domain_update_response(domain))
+}
+
+async fn reset_domain_syncer_key(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path(domain_id): Path<String>,
+) -> Result<(HeaderMap, Json<DomainKeyResponse>), ApiError> {
+    authorize_management_write(&headers, &state)?;
+    let syncer_key = generate_syncer_key();
+    let domain = state
+        .repository
+        .update_domain(
+            &domain_id,
+            DomainPatch {
+                syncer_key_hash: Some(syncer_key_hash(&syncer_key)),
+                ..Default::default()
+            },
+        )
+        .await
+        .map_err(|_| ApiError::Persistence)?
+        .ok_or(ApiError::NotFound)?;
+
+    Ok(domain_key_response(domain, syncer_key))
 }
 
 async fn list_organizational_units(
@@ -747,9 +773,14 @@ impl DomainAttributeDefaults {
 }
 
 #[derive(Debug, Serialize)]
-struct DomainMutationResponse {
+struct DomainKeyResponse {
     domain: DomainResponse,
     syncer_key: String,
+}
+
+#[derive(Debug, Serialize)]
+struct DomainUpdateResponse {
+    domain: DomainResponse,
 }
 
 fn generate_syncer_key() -> String {
@@ -791,19 +822,32 @@ fn resolve_person_name(
     (display_name, surname, given_name)
 }
 
-fn domain_mutation_response(
+fn domain_key_response(
     domain: DomainRecord,
     syncer_key: String,
-) -> (HeaderMap, Json<DomainMutationResponse>) {
-    let mut headers = HeaderMap::new();
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+) -> (HeaderMap, Json<DomainKeyResponse>) {
     (
-        headers,
-        Json(DomainMutationResponse {
+        no_store_headers(),
+        Json(DomainKeyResponse {
             domain: DomainResponse::from(domain),
             syncer_key,
         }),
     )
+}
+
+fn domain_update_response(domain: DomainRecord) -> (HeaderMap, Json<DomainUpdateResponse>) {
+    (
+        no_store_headers(),
+        Json(DomainUpdateResponse {
+            domain: DomainResponse::from(domain),
+        }),
+    )
+}
+
+fn no_store_headers() -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers
 }
 
 #[derive(Debug, Deserialize)]
