@@ -10,6 +10,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   edit: [domain: Domain]
+  resetKey: [domain: Domain]
 }>()
 
 const columns = [
@@ -19,7 +20,7 @@ const columns = [
   { key: 'enabled', title: '状态', width: 96 },
   { key: 'applied_directory_revision', title: '目录版本', width: 108, align: 'right' as const },
   { key: 'applied_credential_revision', title: '凭据版本', width: 108, align: 'right' as const },
-  { key: 'actions', title: '操作', width: 72, align: 'right' as const, fixed: 'right' as const },
+  { key: 'actions', title: '操作', width: 112, align: 'right' as const, fixed: 'right' as const },
 ]
 
 const rows = computed(() => props.domains as unknown as Record<string, unknown>[])
@@ -56,7 +57,7 @@ function openEditor(row: Record<string, unknown>) {
       </Badge>
     </template>
     <template #cell-actions="{ row }">
-      <div class="flex justify-end">
+      <div class="flex justify-end gap-[var(--spacing-xs)]">
         <Button
           size="small"
           square
@@ -65,6 +66,15 @@ function openEditor(row: Record<string, unknown>) {
           aria-label="编辑域"
           :disabled="busy"
           @click.stop="emit('edit', domainRow(row))"
+        />
+        <Button
+          size="small"
+          square
+          icon="ph:key"
+          title="重置 Syncer 访问密钥"
+          aria-label="重置 Syncer 访问密钥"
+          :disabled="busy"
+          @click.stop="emit('resetKey', domainRow(row))"
         />
       </div>
     </template>

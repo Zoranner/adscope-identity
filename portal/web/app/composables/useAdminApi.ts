@@ -3,6 +3,7 @@ import type {
   CreateOAuthClientRequest,
   Domain,
   DomainAttributeDefaults,
+  DomainKeyResponse,
   GroupRecord,
   OAuthClient,
   OAuthClientCreateResponse,
@@ -269,6 +270,13 @@ export function useAdminApi() {
     )
   }
 
+  async function resetDomainSyncerKey(domainId: string): Promise<DomainKeyResponse> {
+    return await adminFetch<DomainKeyResponse>(
+      `/api/admin/domains/${encodeURIComponent(domainId)}/syncer-key`,
+      { method: 'POST' },
+    )
+  }
+
   async function createOAuthClient(
     request: CreateOAuthClientRequest,
   ): Promise<OAuthClientCreateResponse> {
@@ -367,6 +375,7 @@ export function useAdminApi() {
     loadAll,
     refreshDirectory,
     refreshAll,
+    resetDomainSyncerKey,
     createOAuthClient,
     updateOAuthClient,
     deleteOAuthClient,

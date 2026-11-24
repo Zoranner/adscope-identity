@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { Alert, Button, Drawer, Input, useNotification } from '@stellar/ui'
+import { Alert, Button, Drawer, Input, Modal, useNotification } from '@stellar/ui'
 import DomainEditor from '~/components/domains/DomainEditor.vue'
 import DomainTable from '~/components/domains/DomainTable.vue'
-import type { Domain, DomainForm, DomainMutationResponse } from '~/types/admin'
+import type { Domain, DomainForm, DomainKeyResponse, DomainUpdateResponse } from '~/types/admin'
 import { blankDomainForm } from '~/utils/forms'
 
 const {
@@ -14,26 +14,30 @@ const {
   runAction,
   loadDomains,
   loadSyncDomains,
+  resetDomainSyncerKey,
 } = useAdminApi()
 const notifications = useNotification()
+const { confirm } = useConfirm()
 
 const selectedDomainId = ref<string | null>(null)
 const drawerOpen = ref(false)
 const saving = ref(false)
-const syncerKey = ref<string | null>(null)
+const resettingKey = ref(false)
+const keyModalOpen = ref(false)
+const syncerAccessKey = ref('')
 const domainForm = reactive<DomainForm>(blankDomainForm())
 
-const busy = computed(() => saving.value || pending.value > 0)
-const drawerTitle = computed(() => {
-  if (syncerKey.value) {
-    return 'Syncer key'
+const busy = computed(() => saving.value || resettingKey.value || pending.value > 0)
+const drawerTitle = computed(() => (selectedDomainId.value ? '编辑域' : '新建域'))
+
+watch(keyModalOpen, (open) => {
+  if (!open) {
+    syncerAccessKey.value = ''
   }
-  return selectedDomainId.value ? '编辑域' : '新建域'
 })
 
 function openEditor(domain?: Domain) {
   selectedDomainId.value = domain?.id ?? null
-  syncerKey.value = null
   Object.assign(domainForm, {
     ...blankDomainForm(),
     ...(domain
@@ -50,6 +54,11 @@ function openEditor(domain?: Domain) {
       : {}),
   })
   drawerOpen.value = true
+}
+
+function showSyncerAccessKey(key: string) {
+  syncerAccessKey.value = key
+  keyModalOpen.value = true
 }
 
 async function saveDomain() {
@@ -70,17 +79,25 @@ async function saveDomain() {
           employee_id_attribute: domainForm.employee_id_attribute,
           managed_group_id_attribute: domainForm.managed_group_id_attribute,
         }
-        const response: DomainMutationResponse = editingId
-          ? await adminFetch<DomainMutationResponse>(
-              `/api/admin/domains/${encodeURIComponent(editingId)}`,
-              { method: 'PATCH', body: JSON.stringify(payload) },
-            )
-          : await adminFetch<DomainMutationResponse>('/api/admin/domains', {
-              method: 'POST',
-              body: JSON.stringify({ id: domainForm.id, ...payload }),
-            })
-        selectedDomainId.value = response.domain.id
-        syncerKey.value = response.syncer_key
+
+        if (editingId) {
+          const response = await adminFetch<DomainUpdateResponse>(
+            `/api/admin/domains/${encodeURIComponent(editingId)}`,
+            { method: 'PATCH', body: JSON.stringify(payload) },
+          )
+          selectedDomainId.value = response.domain.id
+          drawerOpen.value = false
+        } else {
+          const response = await adminFetch<DomainKeyResponse>('/api/admin/domains', {
+            method: 'POST',
+            body: JSON.stringify({ id: domainForm.id, ...payload }),
+          })
+          selectedDomainId.value = response.domain.id
+          drawerOpen.value = false
+          await nextTick()
+          showSyncerAccessKey(response.syncer_key)
+        }
+
         await Promise.all([loadDomains(), loadSyncDomains()])
       },
       { successMessage: editingId ? '域配置已更新' : '域配置已创建' },
@@ -90,17 +107,53 @@ async function saveDomain() {
   }
 }
 
-async function copySyncerKey() {
-  if (!syncerKey.value || !import.meta.client || !navigator.clipboard) {
-    notifications.error('无法访问剪贴板，请手动复制 Syncer key')
+async function resetSyncerKey(domain: Domain) {
+  if (resettingKey.value) {
+    return
+  }
+
+  const confirmed = await confirm({
+    title: '重置 Syncer 访问密钥',
+    message: `为“${domain.name}”生成新的 Syncer 访问密钥？`,
+    description:
+      '重置后旧密钥立即失效，该域的 Syncer 需要更新 SYNCER_ACCESS_KEY 后才能继续同步。',
+    confirmText: '重置密钥',
+    danger: true,
+  })
+  if (!confirmed) {
+    return
+  }
+
+  resettingKey.value = true
+  try {
+    await runAction(
+      async () => {
+        const response = await resetDomainSyncerKey(domain.id)
+        showSyncerAccessKey(response.syncer_key)
+        await loadDomains()
+      },
+      { successMessage: 'Syncer 访问密钥已重置' },
+    )
+  } finally {
+    resettingKey.value = false
+  }
+}
+
+async function copySyncerAccessKey() {
+  if (!syncerAccessKey.value || !import.meta.client || !navigator.clipboard) {
+    notifications.error('无法访问剪贴板，请手动复制 Syncer 访问密钥')
     return
   }
   try {
-    await navigator.clipboard.writeText(syncerKey.value)
-    notifications.success('Syncer key 已复制')
+    await navigator.clipboard.writeText(syncerAccessKey.value)
+    notifications.success('Syncer 访问密钥已复制')
   } catch {
-    notifications.error('复制失败，请手动复制 Syncer key')
+    notifications.error('复制失败，请手动复制 Syncer 访问密钥')
   }
+}
+
+function closeKeyModal() {
+  keyModalOpen.value = false
 }
 
 async function refreshDomains() {
@@ -133,6 +186,7 @@ async function refreshDomains() {
       :loading="domainsLoading"
       :busy="busy"
       @edit="openEditor"
+      @reset-key="resetSyncerKey"
     />
 
     <Drawer
@@ -142,18 +196,7 @@ async function refreshDomains() {
       :disabled="saving"
       size="large"
     >
-      <div v-if="syncerKey" class="grid gap-[var(--spacing-lg)]">
-        <Alert semantic="warning" title="Syncer key 仅显示一次">
-          关闭后需要重新保存域配置才能生成新的 key。
-        </Alert>
-        <Input label="SYNCER_ACCESS_KEY" :model-value="syncerKey" readonly spellcheck="false" />
-        <div class="flex gap-[var(--spacing-sm)]">
-          <Button icon="ph:copy" @click="copySyncerKey">复制 key</Button>
-        </div>
-      </div>
-
       <DomainEditor
-        v-else
         v-model="domainForm"
         :editing-id="selectedDomainId"
         :saving="saving"
@@ -162,11 +205,8 @@ async function refreshDomains() {
       />
 
       <template #footer>
-        <Button :disabled="saving" @click="drawerOpen = false">
-          {{ syncerKey ? '关闭' : '取消' }}
-        </Button>
+        <Button :disabled="saving" @click="drawerOpen = false">取消</Button>
         <Button
-          v-if="!syncerKey"
           form="domain-form"
           type="submit"
           variant="solid"
@@ -178,5 +218,30 @@ async function refreshDomains() {
         </Button>
       </template>
     </Drawer>
+
+    <Modal
+      v-model:visible="keyModalOpen"
+      title="新的 Syncer 访问密钥"
+      :close-on-overlay="false"
+      :close-on-esc="false"
+    >
+      <div class="grid gap-[var(--spacing-lg)]">
+        <Alert semantic="warning" title="Syncer 访问密钥仅显示一次">
+          关闭后无法再次查看。请复制后写入该域 Syncer 的 SYNCER_ACCESS_KEY。
+        </Alert>
+        <Input
+          label="SYNCER_ACCESS_KEY"
+          :model-value="syncerAccessKey"
+          readonly
+          spellcheck="false"
+        />
+        <div class="flex gap-[var(--spacing-sm)]">
+          <Button icon="ph:copy" @click="copySyncerAccessKey">复制密钥</Button>
+        </div>
+      </div>
+      <template #footer>
+        <Button @click="closeKeyModal">关闭</Button>
+      </template>
+    </Modal>
   </AdminShell>
 </template>

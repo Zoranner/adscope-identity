@@ -53,9 +53,13 @@ export interface Domain {
   applied_credential_revision: number
 }
 
-export interface DomainMutationResponse {
+export interface DomainKeyResponse {
   domain: Domain
   syncer_key: string
+}
+
+export interface DomainUpdateResponse {
+  domain: Domain
 }
 
 /** 域属性字段的后端默认值：表单占位使用，留空时后端按此回填。 */
