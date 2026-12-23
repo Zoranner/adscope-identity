@@ -6,7 +6,8 @@ services:
     depends_on:
       - postgres
     ports:
-      - 8080:8080
+      # 仅供本机 HTTPS 反向代理转发；不要直接暴露明文接口。
+      - 127.0.0.1:8080:8080
     env_file:
       - .env
     volumes:
@@ -17,11 +18,11 @@ services:
     restart: always
     stop_signal: SIGINT
     environment:
-      - POSTGRES_DB=adscope
-      - POSTGRES_USER=adscope
-      - POSTGRES_PASSWORD=adscope
+      - POSTGRES_DB=adscope_core
+      - POSTGRES_USER=adscope_core
+      - POSTGRES_PASSWORD=<replace-with-strong-password>
     healthcheck:
-      test: ["CMD-SHELL", "sh -c 'pg_isready -U adscope -d adscope'"]
+      test: ["CMD-SHELL", "sh -c 'pg_isready -U adscope_core -d adscope_core'"]
       interval: 10s
       timeout: 3s
       retries: 3

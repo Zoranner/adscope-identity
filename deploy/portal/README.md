@@ -1,8 +1,8 @@
 # Portal 部署模板
 
-`deploy/portal` 是单个 Portal 的部署模板，可以只部署一个，也可以复制多份部署多个。Portal 数量由公开入口数量决定，不要求固定为三个；同一公开 origin 下可以运行多个副本，它们复用同一个 `PUBLIC_ISSUER`。
+`deploy/portal` 是单个城市 Portal 的部署模板，可以只部署一个，也可以复制多份部署多个。Portal 数量由公开入口数量决定，不要求固定为三个；同一公开 origin 下可以运行多个副本，它们复用同一个 `PUBLIC_ISSUER` 和同一个 `WORKLOAD_KEY`。
 
-所有 Portal 共用同一个镜像、同一个内部端口和同一套基础配置。只有公开 origin 不同时，`PUBLIC_ISSUER` 才必须不同；管理入口和 TLS 按该入口的信任边界配置：
+所有 Portal 共用同一个镜像、同一个内部端口和同一套基础配置。每个 Portal 只连接一个中心服务，只持有一个本 issuer 的工作负载凭据。
 
 | 示例 | `PUBLIC_ISSUER` | `ADMIN_ENABLED` | TLS |
 | --- | --- | --- | --- |
@@ -22,7 +22,8 @@ mkdir -p app/certs
 编辑 `.env`，至少设置：
 
 ```text
-CORE_URL=https://core.example.com
+CENTER_URL=https://core.example.com
+WORKLOAD_KEY=<key-for-issuer>
 PUBLIC_ISSUER=https://auth-a.example.com
 LISTEN_ADDR=0.0.0.0:18086
 ADMIN_ENABLED=true
@@ -34,7 +35,7 @@ ADMIN_ENABLED=true
 docker compose up -d
 ```
 
-`CORE_URL` 是 Portal 转发 API/OIDC 时访问的 Core 地址，不是当前 Portal 的公开地址。`PUBLIC_ISSUER` 必须是本 Portal 的 HTTPS origin，并且必须出现在 Core 的 `OIDC_ISSUERS` 中。每个 Portal 的容器内监听端口固定为 `18086`，Compose 将宿主机 `18086` 发布到容器 `18086`；该端口必须限制在受信网络，不能直接暴露到用户网络。
+`CENTER_URL` 是中心服务的 HTTPS origin，必须是中心服务可访问的地址，不是当前 Portal 的公开地址。`WORKLOAD_KEY` 必须与中心服务 `PORTAL_WORKLOAD_KEYS` 中本 issuer 的值一致，只代表本 Portal 与该 issuer 的入口关系。`PUBLIC_ISSUER` 必须是本 Portal 的 HTTPS origin，并登记在中心服务的 `ADSCOPE_ISSUERS` 中。每个 Portal 的容器内监听端口固定为 `18086`，Compose 将宿主机 `18086` 发布到容器 `18086`；该端口必须限制在受信网络，不能直接暴露到用户网络。
 
 ## TLS 模式
 
@@ -56,11 +57,11 @@ Portal 自己终止 TLS 时，证书仍由容器内的 `18086` 监听加载。�
 
 ## 边界
 
-- Portal 没有自己的用户目录、Token 存储或 OIDC 签名私钥。
+- Portal 没有自己的用户目录、Token 存储、数据库连接或 OIDC 签名私钥。
 - 不同公开域名下的 Portal 独立登录，不共享 Cookie，不做跨 Portal SSO。
-- Portal 转发到 Core 时用 `PUBLIC_ISSUER` 覆盖 Host，不信任客户端 Host。
+- 中心服务根据 `WORKLOAD_KEY` 反查 issuer；Portal 不信任客户端 `Host`、`Forwarded` 或 `X-Forwarded-Host`，会改变状态的浏览器请求还必须通过同源 `Origin` 校验。
 - 面向不受信网络的 Portal 必须设置 `ADMIN_ENABLED=false`；只有受信内网入口才开放 `/admin` 和 `/api/admin/*`。
-- 同一个公开域名下的多个 Portal 副本可以复用同一个 `PUBLIC_ISSUER`；只有公开域名不同，才需要不同的值。
-- Core 的 `OIDC_ISSUERS` 至少包含一个 issuer；部署几个 Portal，就登记几个不同的 issuer。
+- 同一个公开域名下的多个 Portal 副本可以复用同一个 `PUBLIC_ISSUER` 和 `WORKLOAD_KEY`；只有公开域名不同，才需要不同的值。
+- 中心服务的 `ADSCOPE_ISSUERS` 至少包含一个 issuer；部署几个 Portal，就登记几个不同的 issuer。
 
 完整环境变量说明见 [portal/README.md](../../portal/README.md)，镜像构建和本地运行说明见 [运行与部署说明](../../docs/guide/deployment.md)。
