@@ -15,8 +15,7 @@ LABEL org.opencontainers.image.version=$VERSION \
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd --system --uid 1000 --home /app adscope \
-    && chown -R adscope:adscope /app
+    && useradd --system --uid 1000 --home /app adscope
 COPY --from=rust-build /src/target/release/adscope-core /app/adscope-core
 ENV BIND_ADDR=0.0.0.0:8080
 WORKDIR /app
