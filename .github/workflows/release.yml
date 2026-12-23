@@ -70,7 +70,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo test --manifest-path crates/store/Cargo.toml --locked --test postgres_contract -- --ignored
+          cargo test --manifest-path crates/store/Cargo.toml --locked \
+            --test postgres_contract --test session_revocation_contract -- --ignored
+
+      - name: Verify PostgreSQL session and OIDC
+        env:
+          ADSCOPE_TEST_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5432/adscope
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p adscope-core --test session_contract -- --ignored
+          cargo test --locked -p adscope-core --test oidc_contract -- --ignored
 
   validate:
     name: Validate release tag
