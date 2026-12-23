@@ -36,9 +36,9 @@ defineEmits<{
       required
     />
     <Textarea
-      v-model="form.member_employee_ids"
-      label="成员工号"
-      placeholder="用英文逗号分隔，例如 1001, 1002"
+      v-model="form.member_person_ids"
+      label="成员人员标识"
+      placeholder="用英文逗号分隔人员标识"
       help-text="保存后成员关系会同步到该组所属 AD 域"
       :rows="4"
     />

@@ -44,9 +44,9 @@ const enabledOptions = [
 
     <div class="grid grid-cols-2 gap-[var(--spacing-lg)] max-[720px]:grid-cols-1">
       <Input
-        v-model="form.employee_id_attribute"
-        label="工号属性"
-        :placeholder="props.attributeDefaults.employee_id_attribute"
+        v-model="form.person_id_attribute"
+        label="人员身份属性"
+        :placeholder="props.attributeDefaults.person_id_attribute"
       />
       <Input
         v-model="form.managed_group_id_attribute"

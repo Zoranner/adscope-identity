@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { Button, Card, Spinner } from '@stellar/ui'
 import type { OidcAuthorizationContext } from '~/types/oidc'
-import { authorizationFormFields } from '~/utils/oidc'
 
 const route = useRoute()
 const { logout } = useUserApi()
@@ -12,9 +11,6 @@ const switchingAccount = ref(false)
 const errorMessage = ref('')
 let requestGeneration = 0
 
-const formFields = computed(() =>
-  context.value ? authorizationFormFields(context.value.authorization) : [],
-)
 const claimEntries = computed(() => Object.entries(context.value?.claims ?? {}))
 
 function authorizationPath(): string {
@@ -159,8 +155,8 @@ watch(
                   <dd class="m-0 [overflow-wrap:anywhere]">{{ context.user.username }}</dd>
                 </div>
                 <div class="grid grid-cols-[minmax(6rem,9rem)_minmax(0,1fr)] gap-[var(--spacing-md)]">
-                  <dt class="text-[var(--st-text-muted)]">工号</dt>
-                  <dd class="m-0 [overflow-wrap:anywhere]">{{ context.user.employee_id }}</dd>
+                  <dt class="text-[var(--st-text-muted)]">人员标识</dt>
+                  <dd class="m-0 [overflow-wrap:anywhere]">{{ context.user.person_id }}</dd>
                 </div>
               </dl>
             </section>
@@ -179,13 +175,7 @@ watch(
               </dl>
             </section>
 
-            <input
-              v-for="field in formFields"
-              :key="field.name"
-              type="hidden"
-              :name="field.name"
-              :value="field.value"
-            />
+            <input type="hidden" name="request_id" :value="context.request_id" />
             <input type="hidden" name="csrf_token" :value="context.csrf_token" />
 
             <div class="flex flex-wrap items-center gap-[var(--spacing-md)]">

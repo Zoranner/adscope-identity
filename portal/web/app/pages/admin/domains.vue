@@ -48,7 +48,7 @@ function openEditor(domain?: Domain) {
           mirror_root_dn: domain.mirror_root_dn,
           quarantine_ou_dn: domain.quarantine_ou_dn,
           upn_suffix: domain.upn_suffix,
-          employee_id_attribute: domain.employee_id_attribute,
+          person_id_attribute: domain.person_id_attribute,
           managed_group_id_attribute: domain.managed_group_id_attribute,
         }
       : {}),
@@ -76,7 +76,7 @@ async function saveDomain() {
           mirror_root_dn: domainForm.mirror_root_dn,
           quarantine_ou_dn: domainForm.quarantine_ou_dn,
           upn_suffix: domainForm.upn_suffix,
-          employee_id_attribute: domainForm.employee_id_attribute,
+          person_id_attribute: domainForm.person_id_attribute,
           managed_group_id_attribute: domainForm.managed_group_id_attribute,
         }
 

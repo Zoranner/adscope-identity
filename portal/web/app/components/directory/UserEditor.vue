@@ -26,12 +26,6 @@ const statusOptions = [
 
 <template>
   <EditorForm form-id="user-form" @submit="$emit('save')">
-    <Input
-      v-model="form.employee_id"
-      label="工号"
-      disabled
-      help-text="由系统分配，不可修改"
-    />
     <Input v-model="form.username" label="登录名" required />
 
     <div class="grid grid-cols-2 gap-[var(--spacing-lg)] max-[720px]:grid-cols-1">

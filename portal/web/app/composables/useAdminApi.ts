@@ -1,20 +1,17 @@
 import { useNotification } from '@stellar/ui'
 import type {
-  CreateOAuthClientRequest,
+  AdminRoleRecord,
+  AdminSessionResponse,
+  AuditEventRecord,
   Domain,
   DomainAttributeDefaults,
   DomainKeyResponse,
   GroupRecord,
-  OAuthClient,
-  OAuthClientCreateResponse,
-  OAuthClientSecretResponse,
-  OAuthClientUpdateResponse,
   OrganizationalUnit,
   SyncDomain,
-  UpdateOAuthClientRequest,
   UserRecord,
 } from '~/types/admin'
-
+import { useAdminOidcApi } from './adminApi/oidc'
 interface AdminRequestOptions extends RequestInit {
   successMessage?: string
 }
@@ -25,26 +22,61 @@ function requestErrorMessage(error: unknown, fallback: string): string {
 
 export function useAdminApi() {
   const notifications = useNotification()
-  const csrfToken = useState('admin-csrf-token', () => '')
-  const authenticated = useState('admin-authenticated', () => false)
+  const userApi = useUserApi()
   const pending = useState('admin-pending', () => 0)
   const domains = useState<Domain[]>('admin-domains', () => [])
   const domainAttributeDefaults = useState<DomainAttributeDefaults>(
     'admin-domain-attribute-defaults',
-    () => ({ employee_id_attribute: '', managed_group_id_attribute: '' }),
+    () => ({ person_id_attribute: '', managed_group_id_attribute: '' }),
   )
   const organizationalUnits = useState<OrganizationalUnit[]>('admin-ous', () => [])
   const users = useState<UserRecord[]>('admin-users', () => [])
   const groups = useState<GroupRecord[]>('admin-groups', () => [])
   const syncDomains = useState<SyncDomain[]>('admin-sync-domains', () => [])
-  const oauthClients = useState<OAuthClient[]>('admin-oauth-clients', () => [])
+  const roles = useState<AdminRoleRecord[]>('admin-roles', () => [])
+  const auditEvents = useState<AuditEventRecord[]>('admin-audit-events', () => [])
+  const adminPersonId = useState<string | null>('admin-person-id', () => null)
+  const adminSessionLoaded = useState('admin-session-loaded', () => false)
   const ousLoading = useState('admin-ous-loading', () => false)
   const usersLoading = useState('admin-users-loading', () => false)
   const groupsLoading = useState('admin-groups-loading', () => false)
   const domainsLoading = useState('admin-domains-loading', () => false)
   const syncLoading = useState('admin-sync-loading', () => false)
-  const clientsLoading = useState('admin-clients-loading', () => false)
-  const tokenReady = computed(() => authenticated.value && csrfToken.value.length > 0)
+  const oidc = useAdminOidcApi(adminFetch)
+  const {
+    oauthClients,
+    applications,
+    issuers,
+    signingKeys,
+    personRoles,
+    clientsLoading,
+  } = oidc
+
+  const csrfToken = userApi.csrfToken
+  const authenticated = userApi.authenticated
+  const tokenReady = computed(
+    () => userApi.authenticated.value && userApi.csrfToken.value.length > 0 && adminSessionLoaded.value,
+  )
+  const canManageDirectory = computed(() =>
+    roles.value.some(
+      (role) => role.role === 'directory_admin' || role.role === 'identity_platform_admin',
+    ),
+  )
+  const canManageClients = computed(() =>
+    roles.value.some(
+      (role) => role.role === 'identity_platform_admin' || role.role === 'application_admin',
+    ),
+  )
+  const canManageIdentity = computed(() =>
+    roles.value.some((role) => role.role === 'identity_platform_admin'),
+  )
+  const applicationAdminScopes = computed(() => [
+    ...new Set(
+      roles.value
+        .filter((role) => role.role === 'application_admin' && role.scope_id)
+        .map((role) => role.scope_id as string),
+    ),
+  ])
   const directoryLoading = computed(
     () => ousLoading.value || usersLoading.value || groupsLoading.value,
   )
@@ -56,11 +88,17 @@ export function useAdminApi() {
     groups.value = []
     syncDomains.value = []
     oauthClients.value = []
+    applications.value = []
+    issuers.value = []
+    signingKeys.value = []
+    roles.value = []
+    personRoles.value = []
+    auditEvents.value = []
   }
 
   function clearSession() {
-    csrfToken.value = ''
-    authenticated.value = false
+    adminSessionLoaded.value = false
+    adminPersonId.value = null
     resetData()
   }
 
@@ -75,37 +113,9 @@ export function useAdminApi() {
 
   async function adminFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
     if (!tokenReady.value) {
-      throw new Error('请先输入管理凭证')
+      throw new Error('管理会话尚未就绪，请重新验证身份')
     }
-
-    const method = (init.method ?? 'GET').toUpperCase()
-    return await trackRequest(async () => {
-      const response = await fetch(path, {
-        ...init,
-        credentials: 'same-origin',
-        headers: {
-          ...(init.body ? { 'content-type': 'application/json' } : {}),
-          ...(method === 'GET' || method === 'HEAD' || method === 'OPTIONS'
-            ? {}
-            : { 'x-adscope-csrf-token': csrfToken.value }),
-          ...init.headers,
-        },
-      })
-
-      if (!response.ok) {
-        if (response.status === 401) {
-          clearSession()
-          throw new Error('管理会话已失效，请重新输入管理凭证')
-        }
-        throw new Error(`${response.status} ${response.statusText}`)
-      }
-
-      if (response.status === 204) {
-        return undefined as T
-      }
-
-      return (await response.json()) as T
-    })
+    return await trackRequest(() => userApi.sessionFetch<T>(path, init))
   }
 
   async function runAction(action: () => Promise<void>, options: AdminRequestOptions = {}) {
@@ -119,66 +129,55 @@ export function useAdminApi() {
     }
   }
 
-  async function restoreSession() {
+  async function loadAdminSession(): Promise<boolean> {
     try {
-      const response = await trackRequest(() =>
-        fetch('/api/admin/session', { credentials: 'same-origin' }),
-      )
-      if (!response.ok) {
-        clearSession()
-        return false
-      }
-      const payload = (await response.json()) as { csrf_token: string }
-      csrfToken.value = payload.csrf_token
-      authenticated.value = true
-      await loadAll()
+      const payload = await userApi.sessionFetch<AdminSessionResponse>('/api/admin/session')
+      adminPersonId.value = payload.person_id
+      roles.value = payload.roles
+      adminSessionLoaded.value = true
       return true
     } catch {
-      clearSession()
+      adminSessionLoaded.value = false
+      adminPersonId.value = null
+      roles.value = []
       return false
     }
   }
 
-  async function authenticateToken(token: string, showSuccess = true) {
-    const trimmedToken = token.trim()
-    if (!trimmedToken) {
-      notifications.error('请输入管理凭证')
+  async function restoreSession(): Promise<boolean> {
+    clearSession()
+    const restored = await userApi.restoreSession()
+    if (!restored) {
       return false
     }
-
+    if (!userApi.reauthFresh.value) {
+      return false
+    }
+    if (!(await loadAdminSession())) {
+      return false
+    }
     try {
-      const response = await trackRequest(() =>
-        fetch('/api/admin/session', {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-          },
-          credentials: 'same-origin',
-          body: JSON.stringify({ token: trimmedToken }),
-        }),
-      )
-
-      if (!response.ok) {
-        throw new Error(
-          response.status === 401 || response.status === 403
-            ? '管理凭证无效'
-            : `${response.status} ${response.statusText}`,
-        )
-      }
-
-      const payload = (await response.json()) as { csrf_token: string }
-      csrfToken.value = payload.csrf_token
-      authenticated.value = true
       await loadAll()
-      if (showSuccess) {
-        notifications.success('已进入管理控制台')
-      }
-      return true
-    } catch (error) {
-      clearSession()
-      notifications.error(requestErrorMessage(error, '管理凭证无效'))
+    } catch {
+      notifications.error('部分管理数据加载失败，可稍后刷新')
+    }
+    return true
+  }
+
+  async function reauthForAdmin(): Promise<boolean> {
+    const ok = await userApi.reauthWithWebAuthn()
+    if (!ok) {
       return false
     }
+    if (!(await loadAdminSession())) {
+      return false
+    }
+    try {
+      await loadAll()
+    } catch {
+      notifications.error('部分管理数据加载失败，可稍后刷新')
+    }
+    return true
   }
 
   async function loadDomains() {
@@ -237,14 +236,18 @@ export function useAdminApi() {
     }
   }
 
-  async function loadOAuthClients() {
-    clientsLoading.value = true
-    try {
-      const response = await adminFetch<{ clients: OAuthClient[] }>('/api/admin/oauth-clients')
-      oauthClients.value = response.clients
-    } finally {
-      clientsLoading.value = false
-    }
+  async function loadAudit(limit = 100) {
+    const response = await adminFetch<{ events: AuditEventRecord[] }>(
+      `/api/admin/audit?limit=${limit}`,
+    )
+    auditEvents.value = response.events
+  }
+
+  async function loadOidcAudit(limit = 100) {
+    const response = await adminFetch<{ events: AuditEventRecord[] }>(
+      `/api/admin/oidc/audit?limit=${limit}`,
+    )
+    auditEvents.value = response.events
   }
 
   async function loadDirectory() {
@@ -252,7 +255,10 @@ export function useAdminApi() {
   }
 
   async function loadAll() {
-    await Promise.all([loadDirectory(), loadDomains(), loadSyncDomains(), loadOAuthClients()])
+    if (!canManageDirectory.value) {
+      return
+    }
+    await Promise.all([loadDirectory(), loadDomains(), loadSyncDomains()])
   }
 
   async function refreshDirectory() {
@@ -277,75 +283,22 @@ export function useAdminApi() {
     )
   }
 
-  async function createOAuthClient(
-    request: CreateOAuthClientRequest,
-  ): Promise<OAuthClientCreateResponse> {
-    const response = await adminFetch<OAuthClientCreateResponse>('/api/admin/oauth-clients', {
-      method: 'POST',
-      body: JSON.stringify(request),
-    })
-    oauthClients.value = [...oauthClients.value, response.client]
-    return response
-  }
-
-  async function updateOAuthClient(
-    clientId: string,
-    request: UpdateOAuthClientRequest,
-  ): Promise<OAuthClientUpdateResponse> {
-    const response = await adminFetch<OAuthClientUpdateResponse>(
-      `/api/admin/oauth-clients/${encodeURIComponent(clientId)}`,
-      {
-        method: 'PATCH',
-        body: JSON.stringify(request),
-      },
-    )
-    oauthClients.value = oauthClients.value.map((client) =>
-      client.client_id === response.client_id ? response : client,
-    )
-    return response
-  }
-
-  async function deleteOAuthClient(clientId: string): Promise<void> {
-    await adminFetch<void>(`/api/admin/oauth-clients/${encodeURIComponent(clientId)}`, {
-      method: 'DELETE',
-    })
-    oauthClients.value = oauthClients.value.filter((client) => client.client_id !== clientId)
-  }
-
-  async function regenerateOAuthClientSecret(
-    clientId: string,
-  ): Promise<OAuthClientSecretResponse> {
-    return await adminFetch<OAuthClientSecretResponse>(
-      `/api/admin/oauth-clients/${encodeURIComponent(clientId)}/secret`,
-      { method: 'POST' },
-    )
-  }
-
   async function logout() {
-    if (!authenticated.value) {
-      return true
-    }
-    try {
-      await trackRequest(() =>
-        fetch('/api/admin/session', {
-          method: 'DELETE',
-          credentials: 'same-origin',
-          headers: { 'x-adscope-csrf-token': csrfToken.value },
-        }),
-      )
-    } catch {
-      // 本地会话必须清理，即使服务端不可达。
-    } finally {
-      clearSession()
-    }
+    await userApi.logout(false)
+    clearSession()
     notifications.success('已退出管理控制台')
     return true
   }
 
   return {
+    ...oidc,
     csrfToken,
     authenticated,
     tokenReady,
+    canManageDirectory,
+    canManageClients,
+    canManageIdentity,
+    applicationAdminScopes,
     pending,
     domains,
     domainAttributeDefaults,
@@ -353,33 +306,33 @@ export function useAdminApi() {
     users,
     groups,
     syncDomains,
-    oauthClients,
+    roles,
+    auditEvents,
+    adminPersonId,
+    adminSessionLoaded,
     ousLoading,
     usersLoading,
     groupsLoading,
     domainsLoading,
     syncLoading,
-    clientsLoading,
     directoryLoading,
     adminFetch,
     runAction,
     restoreSession,
-    authenticateToken,
+    loadAdminSession,
+    reauthForAdmin,
     loadDomains,
     loadOus,
     loadUsers,
     loadGroups,
     loadSyncDomains,
-    loadOAuthClients,
+    loadAudit,
+    loadOidcAudit,
     loadDirectory,
     loadAll,
     refreshDirectory,
     refreshAll,
     resetDomainSyncerKey,
-    createOAuthClient,
-    updateOAuthClient,
-    deleteOAuthClient,
-    regenerateOAuthClientSecret,
     clearSession,
     logout,
   }

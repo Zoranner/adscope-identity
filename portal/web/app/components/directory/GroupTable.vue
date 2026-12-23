@@ -42,7 +42,7 @@ function openEditor(row: Record<string, unknown>) {
     @row-click="openEditor"
   >
     <template #cell-members="{ row }">
-      {{ groupRow(row).member_employee_ids.length }}
+      {{ groupRow(row).member_person_ids.length }}
     </template>
     <template #cell-actions="{ row }">
       <div class="flex justify-end">

@@ -8,7 +8,7 @@ export function blankDomainForm(): DomainForm {
     mirror_root_dn: '',
     quarantine_ou_dn: '',
     upn_suffix: '',
-    employee_id_attribute: '',
+    person_id_attribute: '',
     managed_group_id_attribute: '',
   }
 }
@@ -23,7 +23,6 @@ export function blankOuForm(): OuForm {
 
 export function blankUserForm(): UserForm {
   return {
-    employee_id: '',
     username: '',
     display_name: '',
     surname: '',
@@ -41,7 +40,7 @@ export function blankGroupForm(): GroupForm {
     id: '',
     name: '',
     organizational_unit_id: '',
-    member_employee_ids: '',
+    member_person_ids: '',
   }
 }
 

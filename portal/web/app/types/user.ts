@@ -1,7 +1,7 @@
 import type { UserStatus } from '~/types/admin'
 
 export interface UserProfile {
-  employee_id: string
+  person_id: string
   username: string
   display_name: string
   surname: string
@@ -11,11 +11,17 @@ export interface UserProfile {
   telephone: string | null
   organizational_unit_id: string
   status: UserStatus
+  security_version: number
 }
 
-export interface UserLoginResponse {
-  employee_id: string
-  access_token: string
+export interface SessionState {
+  authenticated: boolean
+  person_id?: string
+  issuer?: string
+  csrf_token?: string
+  auth_time?: number
+  acr?: string
+  amr?: string[]
 }
 
 export interface UserContactUpdateResponse {
@@ -24,6 +30,14 @@ export interface UserContactUpdateResponse {
 }
 
 export interface PasswordChangeResponse {
-  employee_id: string
+  person_id: string
   credential_revision: number
+}
+
+export interface WebAuthnCredentialSummary {
+  credential_id: string
+  name: string
+  sign_count: number
+  created_at: number
+  last_used_at: number | null
 }

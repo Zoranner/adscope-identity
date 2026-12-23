@@ -11,16 +11,16 @@ const props = defineProps<{
 const emit = defineEmits<{
   edit: [client: OAuthClient]
   toggle: [client: OAuthClient]
-  remove: [client: OAuthClient]
 }>()
 
 const columns = [
   { key: 'name', title: '名称', minWidth: 200, ellipsis: true },
+  { key: 'issuer', title: 'Issuer', minWidth: 200, ellipsis: true },
   { key: 'client_id', title: 'Client ID', minWidth: 200, ellipsis: true },
-  { key: 'client_type', title: '类型', width: 96 },
-  { key: 'enabled', title: '状态', width: 96 },
+  { key: 'client_type', title: '类型', width: 110 },
+  { key: 'enabled', title: '状态', width: 110 },
   { key: 'redirect', title: 'Redirect URI', minWidth: 240, ellipsis: true },
-  { key: 'actions', title: '操作', width: 112, align: 'right' as const, fixed: 'right' as const },
+  { key: 'actions', title: '操作', width: 96, align: 'right' as const, fixed: 'right' as const },
 ]
 
 const rows = computed(() => props.clients as unknown as Record<string, unknown>[])
@@ -59,13 +59,23 @@ function redirectSummary(client: OAuthClient): string {
         </span>
       </div>
     </template>
+    <template #cell-issuer="{ row }">
+      <span :title="clientRow(row).issuer">{{ clientRow(row).issuer }}</span>
+    </template>
     <template #cell-client_type="{ row }">
-      {{ clientRow(row).client_type === 'web' ? 'Web' : 'Desktop' }}
+      {{ clientRow(row).client_type === 'confidential' ? '机密' : '公共' }}
     </template>
     <template #cell-enabled="{ row }">
-      <Badge :semantic="clientRow(row).enabled ? 'success' : 'warning'">
-        {{ clientRow(row).enabled ? '启用' : '停用' }}
-      </Badge>
+      <div class="flex flex-wrap items-center gap-[var(--spacing-xs)]">
+        <Badge :semantic="clientRow(row).enabled ? 'success' : 'warning'">
+          {{ clientRow(row).enabled ? '启用' : '停用' }}
+        </Badge>
+        <Badge
+          v-if="clientRow(row).trust_level === 'trusted'"
+          semantic="info"
+          text="受信"
+        />
+      </div>
     </template>
     <template #cell-redirect="{ row }">
       <span :title="clientRow(row).redirect_uris.join('\n')">
@@ -91,17 +101,6 @@ function redirectSummary(client: OAuthClient): string {
           :aria-label="clientRow(row).enabled ? '停用应用' : '启用应用'"
           :disabled="busy"
           @click="emit('toggle', clientRow(row))"
-        />
-        <Button
-          size="small"
-          square
-          variant="solid"
-          semantic="error"
-          icon="ph:trash"
-          title="删除应用"
-          aria-label="删除应用"
-          :disabled="busy"
-          @click="emit('remove', clientRow(row))"
         />
       </div>
     </template>

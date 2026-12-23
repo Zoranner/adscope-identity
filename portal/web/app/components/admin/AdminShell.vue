@@ -5,9 +5,9 @@ import {
   Card,
   DropdownMenu,
   Icon,
-  Input,
   MenuItem,
   NavBar,
+  Spinner,
 } from '@stellar/ui'
 import PageHeader from '~/components/shell/PageHeader.vue'
 
@@ -18,39 +18,56 @@ const props = defineProps<{
 
 const route = useRoute()
 const slots = useSlots()
+const { theme, toggleTheme } = useTheme()
+const userApi = useUserApi()
 const {
   tokenReady,
+  canManageDirectory,
+  canManageClients,
+  canManageIdentity,
   pending,
   restoreSession,
-  authenticateToken,
+  reauthForAdmin,
   logout,
 } = useAdminApi()
-const credentialDraft = ref('')
-const { theme, toggleTheme } = useTheme()
+const restoring = ref(true)
+const reauthing = ref(false)
 
-const navigationItems = [
-  { to: '/admin/directory', label: '目录', icon: 'ph:folders' },
-  { to: '/admin/domains', label: '域', icon: 'ph:buildings' },
-  { to: '/admin/clients', label: '应用接入', icon: 'ph:key' },
+const allNavigationItems = [
+  { to: '/admin/directory', label: '目录', icon: 'ph:folders', permission: 'directory' },
+  { to: '/admin/domains', label: '域', icon: 'ph:buildings', permission: 'directory' },
+  { to: '/admin/clients', label: '应用接入', icon: 'ph:key', permission: 'clients' },
+  { to: '/admin/keys', label: '签名密钥', icon: 'ph:lock-key', permission: 'identity' },
+  { to: '/admin/roles', label: '角色', icon: 'ph:users-three', permission: 'identity' },
+  { to: '/admin/audit', label: '审计', icon: 'ph:list-checks', permission: 'identity' },
 ]
-
-const shellBusy = computed(() => props.busy === true || pending.value > 0)
-const themeLabel = computed(() => (theme.value === 'dark' ? '切换为浅色主题' : '切换为深色主题'))
-const showPageHeader = computed(
-  () =>
-    Boolean(props.title) ||
-    Boolean(slots['actions']),
+const navigationItems = computed(() =>
+  allNavigationItems.filter((item) => {
+    if (item.permission === 'directory') {
+      return canManageDirectory.value
+    }
+    if (item.permission === 'clients') {
+      return canManageClients.value
+    }
+    return canManageIdentity.value
+  }),
 )
+
+const shellBusy = computed(() => props.busy === true || pending.value > 0 || reauthing.value)
+const themeLabel = computed(() => (theme.value === 'dark' ? '切换为浅色主题' : '切换为深色主题'))
+const showPageHeader = computed(() => Boolean(props.title) || Boolean(slots['actions']))
 const navigationBarItems = computed(() =>
-  navigationItems.map((item) => ({
+  navigationItems.value.map((item) => ({
     label: item.label,
     icon: item.icon,
     active: isActive(item.to),
     disabled: shellBusy.value,
   })),
 )
+const adminLabel = computed(
+  () => userApi.profile.value?.display_name || userApi.profile.value?.username || '管理员',
+)
 
-/** 静态目录会把 /admin 重定向成 /admin/，比较前先把末尾斜杠归一化。 */
 function trimmedPath(path: string): string {
   return path.replace(/\/+$/, '') || '/'
 }
@@ -61,66 +78,96 @@ function isActive(to: string): boolean {
   return current === target || current.startsWith(`${target}/`)
 }
 
+function routeAllowed(path: string): boolean {
+  const current = trimmedPath(path)
+  return navigationItems.value.some((item) => {
+    const target = trimmedPath(item.to)
+    return current === target || current.startsWith(`${target}/`)
+  })
+}
+
 function onNavigationClick(item: { label: string }) {
-  const target = navigationItems.find((navigation) => navigation.label === item.label)
+  const target = navigationItems.value.find((navigation) => navigation.label === item.label)
   if (!target || shellBusy.value) {
     return
   }
   void navigateTo(target.to)
 }
 
-onMounted(() => {
-  void restoreSession()
-})
-
-async function submitCredential() {
-  const token = credentialDraft.value.trim()
-  if (!token) {
+onMounted(async () => {
+  let restored = false
+  try {
+    restored = await restoreSession()
+  } finally {
+    restoring.value = false
+  }
+  if (restored) {
+    if (!routeAllowed(route.path)) {
+      const fallback = navigationItems.value[0]?.to ?? '/me'
+      await navigateTo(fallback, { replace: true })
+    }
     return
   }
-  if (await authenticateToken(token)) {
-    credentialDraft.value = ''
+  if (!userApi.authenticated.value) {
+    await navigateTo(
+      { path: '/login', query: { continue: route.fullPath } },
+      { replace: true },
+    )
   }
-}
+})
 
-async function exitManagement() {
-  if (await logout()) {
-    credentialDraft.value = ''
+async function verifyWebAuthn() {
+  reauthing.value = true
+  try {
+    await reauthForAdmin()
+  } finally {
+    reauthing.value = false
   }
 }
 
 function handleExitFromMenu(close: () => void) {
   close()
-  void exitManagement()
+  void exitSession()
+}
+
+async function exitSession() {
+  await logout()
+  await navigateTo('/login', { replace: true })
 }
 
 </script>
 
 <template>
-  <main v-if="!tokenReady" class="grid min-h-screen place-items-center p-[var(--spacing-xl)]">
+  <main
+    v-if="restoring"
+    class="grid min-h-screen place-items-center p-[var(--spacing-xl)]"
+  >
+    <Spinner centered vertical size="lg" text="正在恢复管理会话" semantic="primary" />
+  </main>
+
+  <main
+    v-else-if="!tokenReady"
+    class="grid min-h-screen place-items-center p-[var(--spacing-xl)]"
+  >
     <div class="w-full max-w-[var(--max-width-md)]">
-      <Card title="管理入口" :hoverable="false">
-      <form class="grid gap-[var(--spacing-lg)]" @submit.prevent="submitCredential">
-        <p class="m-0 text-[var(--text-sm)] text-[var(--st-text-muted)]">
-          输入 Core 部署时的 MANAGEMENT_TOKEN 后进入控制台。
-        </p>
-        <Input
-          v-model="credentialDraft"
-          label="管理凭证"
-          type="password"
-          autocomplete="current-password"
-          required
-          autofocus
-        />
-        <Button
-          type="submit"
-          variant="solid"
-          semantic="primary"
-          :disabled="!credentialDraft.trim() || shellBusy"
-        >
-          进入
-        </Button>
-      </form>
+      <Card title="管理入口需要重新验证" :hoverable="false">
+        <div class="grid gap-[var(--spacing-lg)]">
+          <p class="m-0 text-[var(--text-sm)] text-[var(--st-text-muted)]">
+            管理操作要求最近 15 分钟内完成 WebAuthn 验证。请在“我的账号”登记安全密钥后继续。
+          </p>
+          <Button
+            variant="solid"
+            semantic="primary"
+            icon="ph:key"
+            :disabled="reauthing"
+            @click="verifyWebAuthn"
+          >
+            {{ reauthing ? '正在验证…' : '使用安全密钥验证' }}
+          </Button>
+          <Button variant="text" icon="ph:sign-out" :disabled="reauthing" @click="exitSession">
+            退出登录
+          </Button>
+        </div>
       </Card>
     </div>
   </main>
@@ -147,7 +194,7 @@ function handleExitFromMenu(close: () => void) {
               class="flex items-center gap-[var(--spacing-sm)] rounded-[var(--radius-md)] px-[var(--spacing-xs)] py-[var(--spacing-xs)] hover:bg-[var(--st-bg-surface)]"
             >
               <Avatar icon="ph:user-circle" size="small" shape="circle" />
-              <span class="text-[var(--text-sm)]">管理员</span>
+                <span class="text-[var(--text-sm)]">{{ adminLabel }}</span>
               <Icon icon="ph:caret-down" class="h-4 w-4 text-[var(--st-text-secondary)]" />
             </span>
           </template>

@@ -11,17 +11,18 @@ const props = defineProps<{
 const emit = defineEmits<{
   edit: [user: UserRecord]
   resetPassword: [user: UserRecord]
+  revokeSessions: [user: UserRecord]
   remove: [user: UserRecord]
 }>()
 
 const columns = [
-  { key: 'employee_id', title: '工号', width: 116, ellipsis: true },
+  { key: 'person_id', title: '人员标识', width: 180, ellipsis: true },
   { key: 'username', title: '登录名', width: 132, ellipsis: true },
   { key: 'display_name', title: '显示名', minWidth: 132, ellipsis: true },
   { key: 'email', title: '邮箱', minWidth: 160, ellipsis: true },
   { key: 'mobile', title: '手机', width: 104, ellipsis: true },
   { key: 'status', title: '状态', width: 84 },
-  { key: 'actions', title: '操作', width: 112, align: 'right' as const, fixed: 'right' as const },
+  { key: 'actions', title: '操作', width: 148, align: 'right' as const, fixed: 'right' as const },
 ]
 
 const rows = computed(() => props.users as unknown as Record<string, unknown>[])
@@ -43,7 +44,7 @@ function openEditor(row: Record<string, unknown>) {
     empty-text="当前 OU 下还没有用户"
     layout="fixed"
     fixed-header
-    row-key="employee_id"
+    row-key="person_id"
     @row-click="openEditor"
   >
     <template #cell-status="{ row }">
@@ -70,6 +71,15 @@ function openEditor(row: Record<string, unknown>) {
           aria-label="重置"
           :disabled="busy"
           @click.stop="emit('resetPassword', userRow(row))"
+        />
+        <Button
+          size="small"
+          square
+          icon="ph:sign-out"
+          title="撤销全部会话"
+          aria-label="撤销全部会话"
+          :disabled="busy"
+          @click.stop="emit('revokeSessions', userRow(row))"
         />
         <Button
           size="small"
