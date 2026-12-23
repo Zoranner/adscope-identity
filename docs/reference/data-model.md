@@ -1,194 +1,71 @@
-# 数据库设计
+# 数据模型
 
-## 设计原则
+中心服务独占一个 PostgreSQL 数据库，`crates/store` 通过唯一的 `initialize_schema` 初始化全部表和索引。表按身份与目录、会话、OIDC 三个领域组织，共用一张只追加的 `audit_events`；会话撤销与 OIDC 授权、Token 撤销在同一数据库事务内完成。不存在独立服务的数据库、跨服务 outbox 或内部 HTTP 数据交换。
 
-Core 数据库是账号和目录同步的唯一事实源。Core 通过 `Repository` 读写数据库，Syncer 只通过 HTTP API 获取期望状态，不直接访问数据库。
+## 身份与目录
 
-数据库保存当前事实，不保存历史事件流：
+| 表 | 主要字段 | 说明 |
+| --- | --- | --- |
+| `sync_metadata` | `key` PK、`directory_revision`、`credential_revision` | 身份目录与凭据通道的全局 revision |
+| `organizational_units` | `id` PK、`name`、`parent_id`、`changed_revision` | 组织树 |
+| `users` | `person_id` PK、`username` UNIQUE、`display_name`、`surname`、`given_name`、`email`、`mobile`、`telephone`、`organizational_unit_id`、`status`、`changed_revision` | 人员与目录属性；`person_id` 不可变、不复用 |
+| `user_credentials` | `person_id` PK、`password_ciphertext`、`password_verifier`、`changed_revision` | 当前密码材料；历史不保留 |
+| `deleted_users` | `person_id` PK、`changed_revision` | 删除占用事实，防止 `person_id` 复用 |
+| `groups` | `id` PK、`name`、`organizational_unit_id`、`member_person_ids`、`changed_revision` | 组成员引用 `person_id` |
+| `domains` | `id` PK、`name`、`enabled`、`mirror_root_dn`、`quarantine_ou_dn`、`upn_suffix`、`person_id_attribute`、`managed_group_id_attribute`、`connector_key_hash`、`applied_directory_revision`、`applied_credential_revision` | AD 域与 Syncer 配置；`connector_key_hash` 保存域 syncer key 摘要 |
+| `person_security` | `person_id` PK、`security_version` | 只增不减；删除人员后仍保留 |
+| `person_roles` | `person_id`、`role`、`scope_id` | 目录管理员、身份平台管理员、应用管理员（应用范围） |
+| `webauthn_credentials` | `credential_id` PK、`person_id`、`name`、`public_key`、`sign_count`、`created_at`、`last_used_at` | P-256 公钥与计数器 |
+| `webauthn_challenges` | `challenge_id` PK、`person_id`、`issuer`、`purpose`、`challenge`、`expires_at`、`used_at` | 一次性挑战，绑定人员、issuer、用途 |
 
-- 目录事实只保存 OU、用户和组的当前状态。
-- 凭据事实只保存用户当前 verifier 和 ciphertext。
-- 域记录保存该域已确认的目录和凭据 revision。
-- OAuth 客户端表保存预登记客户端的当前配置；授权码表只保存等待兑换的短期一次性记录。
-- 对象多次变更后，Syncer 只拉取最新完整状态。
+`security_version` 在新建人员时初始化为 1；停用、删除、改密/重置密码、移除 WebAuthn 凭据以及管理员显式撤销全部会话时在业务事务内递增。重新启用不回退版本。
 
-浏览器 SSO 登录状态保存在签名 Cookie 中，ID Token 和 access token 是无状态 JWT。数据库不增加浏览器会话、历史同意、授权历史或 token 表。
+## 会话
 
-数据库 schema 由主服务初始化逻辑创建基础表。
+| 表 | 主要字段 | 说明 |
+| --- | --- | --- |
+| `sessions` | `sid` PK、`token_hash` UNIQUE、`issuer`、`person_id`、`auth_time`、`last_seen_at`、`idle_expires_at`、`absolute_expires_at`、`security_version`、`acr`、`amr`、`csrf_token`、`revoked_at` | 只存令牌 SHA-256 摘要；Cookie 只保存不透明令牌 |
+| `login_limits` | `limit_key` PK、`failed_count`、`window_started_at`、`locked_until` | 按 issuer、用户名和来源 IP 跨副本共享 |
 
-Core 使用 PostgreSQL，连接串由 `DATABASE_URL` 提供。schema 初始化以幂等建表为主，不是完整迁移框架；升级前应停止写入并备份数据库。多个 Core 副本共享同一数据库的并发写入尚未验证，当前部署模型是单实例。
+会话默认空闲 1 小时、绝对 12 小时；重新认证更新 `auth_time`、`acr`、`amr` 并轮换 CSRF，不延长绝对期限。会话令牌摘要使用 SHA-256；同一 `sid` 只能属于一个 issuer。`revoke_session_with_oidc` 与 `revoke_all_for_person_with_oidc` 在同一个 PostgreSQL 事务中撤销会话、关联 `grants`、`refresh_tokens`、`access_tokens`，写入审计并插入 `backchannel_tasks`。
 
-## 表结构
+## OIDC
 
-### `sync_metadata`
+| 表 | 主要字段 | 说明 |
+| --- | --- | --- |
+| `applications` | `id`、`name`、`created_at` | 依赖方应用，对应一个稳定应用 |
+| `issuer_clients` | `(issuer, client_id)` UNIQUE、`application_id`、`name`、`client_type`、`redirect_uris`、`post_logout_redirect_uris`、`backchannel_logout_uri`、`allowed_scopes`、`allowed_resources`、`allowed_groups`、`allow_refresh`、`can_introspect`、`trust_level`、`trust_version`、`enabled` | 每个 issuer 独立客户端；回调与 scope 精确配置 |
+| `client_secrets` | `(issuer, client_id, secret_hash)` PK、`state`（current/next/retired）、时间 | 只保存秘密摘要；支持平滑轮换 |
+| `consents` | `(issuer, person_id, client_id)` PK、`scopes`、`trust_version`、`granted_at`、`revoked_at` | 同意绑定 issuer、客户端、人员和 scope |
+| `authorization_requests` | `request_id` PK、issuer、客户端、回调、scope、state、nonce、PKCE、resource、会话 `sid`、`person_id`、CSRF、有效期、使用时间 | 待确认的授权请求 |
+| `authorization_codes` | `code_hash` PK、issuer、客户端、人员、会话、回调、scope、nonce、PKCE、resource、`security_version`、ACR/AMR、有效期、使用时间 | 单次有效（默认 120 秒） |
+| `grants` | `grant_id` PK、issuer、客户端、人员、会话 `sid`、scope、resource、`security_version`、来源授权码摘要、ACR/AMR、创建时间、撤销时间 | 一次授权链的根 |
+| `refresh_tokens` | `token_hash` PK、`grant_id`、issuer、客户端、状态、签发时间、空闲/绝对过期、使用时间、替换 token 摘要 | 每次刷新轮换；旧值复用到授权撤销 |
+| `access_tokens` | `jti` PK、`grant_id`、issuer、客户端、人员、scope、audience、签发/过期/撤销时间 | 支持撤销与 introspection 实时判断 |
+| `issuer_signing_keys` | `(issuer, kid)` PK、状态、公钥 JWK、加密私钥、`root_key_id`、时间字段 | 每 issuer 唯一 active 签名密钥（部分唯一索引） |
+| `backchannel_tasks` | `id`、issuer、客户端、`sid`、人员、logout token、目标 URI、尝试次数、下次尝试时间、送达时间、错误 | 每个 `(issuer, client_id, sid)` 一条，持久重试 |
+| `rate_limits` | `limit_key` PK、`window_started_at`、`request_count` | 按客户端与来源 IP 的持久限流计数 |
 
-保存全局 revision。
+## 统一审计
 
-| 字段 | 含义 |
-| --- | --- |
-| `key` | 元数据主键，默认行用于主链 revision。 |
-| `directory_revision` | 目录通道全局 revision。 |
-| `credential_revision` | 凭据通道全局 revision。 |
+| 表 | 主要字段 | 说明 |
+| --- | --- | --- |
+| `audit_events` | `id` PK、`occurred_at`、`issuer`、`actor_person_id`、`actor_client_id`、`action`、`outcome`、`reason_code`、`correlation_id`、`target`、`metadata` | 中心服务所有模块共用一张只追加审计表；不含密码、秘密、Token 或 Cookie |
 
-### `employee_id_sequence`
+高风险状态变更（角色、客户端、密钥、授权、用户安全状态、会话撤销）与审计记录在同一事务提交；审计写入失败时操作失败。
 
-保存自动工号的下一个数值，只有一行。
+## 状态轴
 
-| 字段 | 含义 |
-| --- | --- |
-| `singleton` | 固定为 1。 |
-| `next_value` | 下一个可用数字工号。 |
+- 授权请求：待确认 → 已批准/已拒绝/过期。
+- 授权码：有效 → 已兑换/过期/重放失效。
+- 授权：有效 ↔ 撤销；refresh 轮换后旧值进入 used，复用触发整个授权撤销。
+- refresh token：current → used → revoked/过期。
+- 签名密钥：pending → active → retiring → retired；任一非 revoked 状态可直接进入 revoked，active 被撤销时立即创建新 active 密钥。
+- 客户端秘密：current ↔ next → retired。
+- Back-Channel Logout 任务：待发送 → 重试中 → 已送达。
 
-### `deleted_users`
+## 约束与清理
 
-保存已删除用户的同步事实，供 Syncer 在所属域执行禁用和隔离。
-
-| 字段 | 含义 |
-| --- | --- |
-| `employee_id` | 已删除用户的工号。 |
-| `changed_revision` | 删除事实所在的目录 revision。 |
-
-### `organizational_units`
-
-保存 Core OU 树。
-
-| 字段 | 含义 |
-| --- | --- |
-| `id` | Core 稳定 OU 标识。 |
-| `name` | OU 名称。 |
-| `parent_id` | 父 OU 标识，根节点为空。 |
-| `changed_revision` | 该 OU 当前状态最后一次变化所在的目录 revision。 |
-
-### `users`
-
-保存用户目录事实。
-
-| 字段 | 含义 |
-| --- | --- |
-| `employee_id` | 跨域唯一用户标识。 |
-| `username` | AD 账号名，也作为 UPN 本地部分来源。该字段唯一，并作为普通用户登录名。 |
-| `display_name` | 显示名。 |
-| `surname` | 姓，写入 AD 的 `sn`；缺失时回落到显示名。 |
-| `given_name` | 名，写入 AD 的 `givenName`。 |
-| `email` | 邮箱，允许普通用户自助修改。 |
-| `mobile` | 手机号，允许普通用户自助修改。 |
-| `telephone` | 办公电话，允许普通用户自助修改。 |
-| `organizational_unit_id` | 用户目标 OU。 |
-| `status` | 用户状态，取值为 `active` 或 `disabled`。 |
-| `changed_revision` | 该用户目录状态最后一次变化所在的目录 revision。 |
-
-### `groups`
-
-保存组事实、目标 OU 和成员集合。
-
-| 字段 | 含义 |
-| --- | --- |
-| `id` | Core 稳定组标识。 |
-| `name` | 组名，映射为 AD 组 CN 和账号名。 |
-| `organizational_unit_id` | 组目标 OU。 |
-| `member_employee_ids` | 成员工号数组 JSON。 |
-| `changed_revision` | 该组当前状态最后一次变化所在的目录 revision。 |
-
-组成员集合直接保存在组记录中。除非需要独立查询或独立一致性边界，否则不增加单独成员表。
-
-### `user_credentials`
-
-保存用户当前凭据事实。
-
-| 字段 | 含义 |
-| --- | --- |
-| `employee_id` | 用户标识。 |
-| `password_ciphertext` | Core 保存的当前密码密文。 |
-| `password_verifier` | Core 登录和改密校验使用的 verifier。 |
-| `changed_revision` | 该用户当前凭据最后一次变化所在的凭据 revision。 |
-
-`password_verifier` 不能还原密码。`password_ciphertext` 只能由 Core 通过密码加密方式解封，并只在响应 Syncer 凭据同步时短暂进入内存。
-
-### `oauth_clients`
-
-保存预登记 OIDC 客户端的当前配置。
-
-| 字段 | 含义 |
-| --- | --- |
-| `client_id` | Core 生成的客户端主键，创建后不可修改。 |
-| `name` | 管理端和授权确认页使用的显示名称。 |
-| `client_type` | 客户端类型，存储值为 `web` 或 `desktop`。 |
-| `client_secret_hash` | Web 客户端 secret 的 `sha256:` 摘要；Desktop 客户端为空。 |
-| `redirect_uris` | 登记回调地址数组，以 JSON 文本保存。 |
-| `allowed_scopes` | 客户端可申请的 scope 数组，以 JSON 文本保存。 |
-| `enabled` | 客户端能否发起授权、兑换授权码和调用 UserInfo。 |
-
-Web 客户端创建或重新生成 secret 时，明文只通过带 `Cache-Control: no-store` 的管理响应返回。数据库只保存新 secret 的摘要，重新生成时直接替换旧摘要，不保存 secret 版本或并行有效期。Desktop 客户端不生成 secret。
-
-OIDC 客户端记录在全局范围内维护，不绑定 issuer；同一个客户端可以由依赖方选择任一已登记 Portal 发起登录。
-
-删除客户端会移除该客户端配置。授权码兑换时仍会读取客户端记录；客户端不存在或已停用时，授权码不能换取令牌。
-
-### `oauth_authorization_codes`
-
-保存用户确认后生成、等待 Token 端点兑换的一次性授权码记录。
-
-| 字段 | 含义 |
-| --- | --- |
-| `code_hash` | 授权码的 `sha256:` 摘要，也是表主键。 |
-| `issuer` | 签发该授权码的 Portal issuer；旧库补列后默认为空字符串。 |
-| `client_id` | 授权码绑定的客户端 ID。 |
-| `employee_id` | 授权用户的稳定标识，对应 OIDC `sub`。 |
-| `redirect_uri` | 授权请求实际使用的回调地址，Token 请求必须完全一致。 |
-| `scopes` | 用户本次确认的 scope 数组，以 JSON 文本保存。 |
-| `nonce` | 授权请求中的 nonce，用于签发 ID Token。 |
-| `code_challenge` | 授权请求中的 S256 PKCE challenge。 |
-| `auth_time` | 浏览器登录发生时间的 Unix 秒数。 |
-| `expires_at` | 授权码到期时间的 Unix 秒数。 |
-
-授权码明文只通过已验证的 `redirect_uri` 返回，不写入数据库。记录有效期为 120 秒；Token 端点按 `code_hash` 原子删除记录后再完成兑换校验，所以同一授权码最多只有一个并发请求能够取得记录。授权码必须与当前请求 Host 对应的 issuer 一致，否则返回 `invalid_grant`。未知、过期、已兑换、issuer 不匹配或绑定信息不匹配的授权码都不能产生令牌。
-
-`issuer` 为空的记录只会来自旧库升级前已签发的授权码。它们不参与数据回填，按 issuer 不匹配处理；最长 120 秒后自然过期并由清理逻辑删除。
-
-授权码没有已使用状态字段。兑换会删除目标记录；生成新授权码前会按到期时间有限批量清理过期记录，不保存兑换结果、历史同意或授权事件。
-
-### `domains`
-
-保存域配置和同步进度。
-
-| 字段 | 含义 |
-| --- | --- |
-| `id` | 域标识，也是 Syncer 同步请求中的 `domain_id`。 |
-| `name` | 域显示名。 |
-| `enabled` | 域是否允许同步。 |
-| `mirror_root_dn` | 本系统管理对象所在镜像根 DN。 |
-| `quarantine_ou_dn` | 禁用用户隔离 OU DN。 |
-| `upn_suffix` | 该域 UPN 后缀。 |
-| `employee_id_attribute` | AD 中保存工号的属性名。 |
-| `managed_group_id_attribute` | AD 受管组对象中保存 Core 组标识的属性名，默认 `adminDescription`。 |
-| `connector_key_hash` | 历史物理列名；保存 Syncer 访问密钥摘要，不保存明文密钥。 |
-| `applied_directory_revision` | 该域已确认应用的目录 revision。 |
-| `applied_credential_revision` | 该域已确认应用的凭据 revision。 |
-
-## 写入规则
-
-目录写入必须在一个事务中完成：
-
-- 分配新的 `directory_revision`。
-- 写入受影响的 OU、用户和组。
-- 将这些对象的 `changed_revision` 设置为同一个 revision。
-
-普通用户联系方式更新只修改 `email`、`mobile` 和 `telephone`，并推进目录 revision。管理员修改用户目录字段、OU 或组成员也推进目录 revision。
-
-凭据写入必须在一个事务中完成：
-
-- 分配新的 `credential_revision`。
-- 写入新的 `password_verifier` 和 `password_ciphertext`。
-- 将该用户凭据的 `changed_revision` 设置为该 revision。
-
-OAuth 客户端写入不推进目录或凭据 revision。创建客户端时生成稳定 `client_id`，客户端类型和 ID 在普通更新中保持不变；Web secret 只能通过创建或 secret 重新生成接口写入摘要。
-
-授权确认只写入一条短期 `oauth_authorization_codes` 记录，并把当前 Portal issuer 写入 `issuer`。授权码兑换在数据库事务内删除目标记录，并在同一事务中读取绑定的客户端和用户；数据库不写入 token、会话或授权历史。
-
-Syncer 确认只更新 `domains` 中目标通道的 applied revision。服务端必须拒绝倒退确认，也必须拒绝超过全局 revision 的确认。
-
-## 查询规则
-
-目录同步查询按 `changed_revision > applied_directory_revision` 返回当前对象。凭据同步查询按 `changed_revision > applied_credential_revision` 返回当前凭据材料。
-
-查询返回的是完整当前对象，不返回历史差异。分页或批次切分不能越过本批实际返回对象的最大 `changed_revision`。
+- 授权码兑换、refresh 轮换与复用检测、同意变更、客户端停用/范围变化、密钥切换、会话与授权撤销都在数据库事务与唯一约束内完成。
+- 不能存在两个 `active` 签名密钥；每个 issuer 独立密钥与 JWKS。
+- 维护任务每 5 秒运行一次：清理超过保留期的授权请求、授权码、access token、refresh token、限流窗口、已送达任务和已撤销或过期的会话；清理不改变未过期或未送达状态。

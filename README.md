@@ -1,30 +1,30 @@
 # Adscope
 
-本项目用于统一管理多个独立 Windows Server AD 域中的组织结构、用户、组和密码。Core 保存统一的账号信息，各域 Syncer 定时同步到本地域控。员工继续使用所在域的账号登录，账号和密码变更从 Core 统一维护。
+Adscope 统一管理多个独立 Windows Server AD 域中的组织结构、用户、组和密码，并由各域 Syncer 从 Core 同步到本地域控。同步方向为 Core 到 AD 域，域内人工修改不会回写。
 
-同步方向为 Core 到各 AD 域。域内人工修改不会回写 Core，也不会传播到其他域。
+## 服务组成
 
-## 主要功能
+- **Core**：唯一中心服务，内部按身份与目录、浏览器会话、OIDC 协议、HTTP 接口和维护任务组织；保存人员、凭据、安全版本、角色、WebAuthn、会话、授权、Token、签名密钥与统一审计，使用一个 PostgreSQL 数据库和一个根密钥。Core 不托管登录页面，只提供受工作负载凭据保护的接口。
+- **Portal**：每个城市一个公开入口，托管静态页面，并把 `/api/*`、`/oauth2/*`、`/.well-known/*` 统一转发到 Core；不保存数据库连接、签名私钥、客户端秘密或服务端会话状态。
+- **Syncer**：将 Core 的目录与凭据状态同步到对应 AD 域，不在 OIDC 登录链路上。
 
-- 用户自助：使用用户名登录，查看本人资料，维护邮箱、手机和办公电话，修改本人密码。
-- 统一登录：为预登记 Web 和桌面应用提供 Authorization Code + PKCE 的 OIDC 登录。
-- 账号管理：管理员维护 OU、用户、用户状态、安全组、组成员和密码重置。
-- 域管理：管理员添加或修改 AD 域，获取该域 Syncer 使用的一次性 key，并查看同步状态。
-- 多域同步：Syncer 将 Core 维护的 OU、用户、组、成员关系和密码同步到各自负责的 AD 域。
+## 身份与入口
 
-普通用户入口为 `/login`，管理入口为 `/admin`。系统可以部署一个或多个 Portal，每个 Portal 以自身公开 HTTPS origin 作为 OIDC issuer；同一 origin 的多个副本复用同一个 issuer。依赖方按实际入口选择 Portal，不同 origin 的 Portal 独立登录，不共享 Cookie。
+普通用户入口为 `/login`，管理入口为 `/admin`。每个可访问的 Portal 公开 HTTPS origin 是一个独立 issuer；同一 origin 的多个 Portal 副本复用同一个 issuer。三个城市的 Portal 各自部署，不同 origin 之间不共享 Cookie，也不做跨 issuer 单点登录。
 
-## 部署方式
+公共 Core 地址不是 issuer；没有有效工作负载凭据时，Core 的协议路径返回 `404`。Core 只按 Portal 注入的工作负载凭据确定 issuer，不信任 `Host`、`Forwarded` 或查询参数中的 issuer。
 
-Core 以 Docker 服务运行，只提供 API/OIDC，数据保存在 PostgreSQL 中（Compose 内置 `postgres:16`，数据目录是部署目录的 `data/postgres`）。前端和管理页面由 `adscope-portal` 容器托管；Portal 可以自己终止 TLS，也可以由前置反向代理终止后使用 HTTP 监听。
+## 部署
 
-Core、Portal 和 Syncer 的部署模板分别在 `deploy/core`、`deploy/portal` 和 `deploy/syncer`。
+部署模板只有 Core、Portal、Syncer 三个单元；Core 与 PostgreSQL、根密钥文件一起部署，Portal 只连接一个 `CENTER_URL`。部署模板位于：
 
-统一登录在 Core 配置 `OIDC_ISSUERS` 和 `OIDC_LOOPBACK_HTTP=false`，每个 Portal 配置自己的 `PUBLIC_ISSUER`。Docker 部署目录的 `app/secrets/` 存放受限读取的 `oidc-private-key.pem`，Compose 将该目录只读挂载到容器中的 `/run/secrets/oidc-private-key.pem`；所有 issuer 共用这把密钥。
+- `deploy/core`
+- `deploy/portal`
+- `deploy/syncer`
 
-Syncer 作为原生 Windows 服务安装在各 AD 域内。每个 Syncer 使用对应域生成的 key 访问 Core，并以 `NetworkService` 的计算机账号通过 Kerberos GSS-API 写入 AD；真实模式只接受 `ldap://<FQDN>:389`。
+Core 与 Portal 的地址、工作负载凭据、根密钥和存储要求见[运行部署](docs/guide/deployment.md)。安全边界见[安全要求](docs/guide/security.md)。
 
-部署前请阅读[运行部署](docs/guide/deployment.md)和[安全要求](docs/guide/security.md)。
+Syncer 以原生 Windows 服务运行在 AD 域内，使用对应域生成的访问密钥访问 Core，并以 `NetworkService` 计算机账号通过 Kerberos GSS-API 写入 AD；真实模式只接受 `ldap://<FQDN>:389`。
 
 ## 文档
 

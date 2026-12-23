@@ -1,70 +1,52 @@
 # 安全要求
 
-## 密码事实源
+## 信任边界
 
-用户密码通过 Core 修改，并由各域 Syncer 同步到本地域控。域内 AD 的普通 Change Password 路径不作为事实源，也不会传播到其他域。
+- 浏览器只访问本城 Portal。Portal 公开 HTTPS origin 是 issuer；不同 issuer 不共享 Cookie、会话、客户端或密钥。
+- 公共 Core 地址不是 issuer。Core 不托管登录页面；所有进入 issuer 命名空间的请求都必须携带有效的工作负载凭据，否则协议路径返回 `404`。
+- Core 是唯一中心服务，身份与目录、会话、OIDC 和管理接口在同一个进程内直接调用；不存在独立的 Session/OIDC 服务、内部 HTTP 接口或内部服务密钥。
+- 每个 Portal 只持有本 issuer 的一个工作负载凭据。Core 按该凭据反查 issuer，不使用 `Host`、`Forwarded`、`X-Forwarded-Host` 或查询参数判断 issuer。
+- Portal 是信任组件；失陷时影响本城入口的浏览器请求，但不持有数据库凭据、签名私钥、客户端秘密或其他 issuer 的工作负载凭据。
 
-受管账号应禁止用户在 AD 中自行 Change Password，并通过 GPO 隐藏 `Ctrl+Alt+Del` 的“更改密码”入口。Syncer 使用被委派的 Reset Password 权限设置 Core 下发的密码。
+## 浏览器会话
 
-## 密钥和配置
+- Cookie 名固定为 `adscope_session`，值为至少 256 位随机不透明令牌；服务端只保存 SHA-256 摘要。
+- Cookie 属性固定为 `Secure`、`HttpOnly`、`SameSite=Lax`、`Path=/`，不设置 `Domain`。
+- 会话令牌不出现在 JSON 响应体、URL、页面存储、日志或审计中。
+- 会话默认空闲 1 小时、绝对 12 小时；重新认证更新认证时间和等级，不延长绝对期限。
+- 会改变状态的浏览器请求由 Portal 校验同源 `Origin`，并由 Core 校验绑定当前会话的 CSRF 令牌。登录和重新认证后 CSRF 令牌轮换。
 
-主服务必须配置高熵 `PASSWORD_ENCRYPTION_KEY`、`SESSION_KEY` 和 `MANAGEMENT_TOKEN`。这些密钥通过受限 `.env`、系统环境变量、Windows DPAPI、Secret Manager 或等价机制注入，不进入源码、日志或配置仓库。
+## 身份与撤销
 
-OIDC 使用独立 RSA 私钥签发 RS256 ID token 和 access token。私钥至少为 2048 位，通过受限文件提供给 Core，不写入仓库、`.env`、环境变量、容器镜像或日志。OIDC 私钥只用于 token 签名，不是 Portal 使用的 TLS 证书。
+- Core 为每个人员维护只增不减的 `security_version`。停用、删除、修改或重置密码、移除 WebAuthn 凭据时在同一事务递增版本。
+- 会话校验、授权码兑换、refresh、UserInfo 和 introspection 都读取当前人员状态与安全版本；版本不一致、人员停用或删除时立即失效。
+- WebAuthn 凭据只支持 P-256 / ES256 与 `none` attestation，挑战一次有效并绑定 issuer、人员与用途；验证要求用户在场和用户验证。
+- 管理接口要求有效会话、管理员角色以及最近 15 分钟内完成的 WebAuthn 重新认证。`MANAGEMENT_TOKEN` 和共享管理会话已移除。
+- 登录失败默认 15 分钟内 5 次锁定 15 分钟，重复失败延长至最长 1 小时；账号不存在、停用和密码错误使用相同响应。用户名和来源 IP 计数保存在中心数据库。
+- 会话撤销在同一数据库事务中失效会话、关联授权、refresh token 和 access token，并写入 Back-Channel Logout 持久任务与审计；通知失败不回退本地撤销。
 
-Syncer 访问密钥按域独立保存，是 Syncer `.env` 中唯一的同步秘密；运行时不得写入日志、错误响应或配置仓库。Syncer 不保存 LDAP bind DN 或 LDAP 密码。
+## OIDC 安全
 
-## SSO 会话
+- 只支持 Authorization Code + PKCE S256、精确匹配 Redirect URI 和 `state`/`nonce`。拒绝隐式流程、密码授权、Device Authorization、PAR、JAR、动态客户端注册和 Front-Channel iframe Logout。
+- 授权码单次有效（默认 120 秒）；重复兑换撤销由该授权码签发的 Token。refresh token 每次轮换，旧值复用撤销整个授权链。
+- 每个 issuer 使用独立 RSA 2048 RS256 签名密钥与 JWKS；私钥用 AES-256-GCM 加密存库，根密钥只从受限文件读取。
+- 根密钥缺失、不可读或活动密钥无法解密时服务拒绝启动，不生成临时密钥。签名密钥轮换必须经过 JWKS 发布、等待缓存后再切为 active；旧公钥保留到相关 Token 过期。
+- 客户端秘密只在下发时显示一次，数据库只保存摘要，支持 current/next/retired 状态。秘密不得放入查询参数、日志或审计。
+- OIDC 客户端和来源 IP 受数据库持久化限流约束；默认每 IP 120 次/分钟、每客户端 600 次/分钟。
+- Token、授权码、Cookie 和私钥不得进入日志、审计、错误响应或页面存储。所有协议响应使用 `Cache-Control: no-store`。
+- 日志与审计不得包含密码、客户端秘密、授权码、Token、Cookie 或密钥。
 
-用户登录成功后，Core 设置 `adscope_sso` Cookie，用于浏览器内的 OIDC 授权流程。Cookie 使用 `HttpOnly`、`Secure`、`SameSite=Lax` 和 `Path=/`，内容由 `SESSION_KEY` 签名。SSO Cookie 不替代普通用户 Bearer token、管理会话 Cookie 或 Syncer 访问密钥，也不能用于 `/api/me/*`、`/api/admin/*` 或 Syncer 接口。
+## 审计
 
-授权确认提交使用短期 CSRF token，并绑定登录用户和完整授权请求。`SameSite=Lax` 不能替代这项校验。
+- 中心服务在唯一的 PostgreSQL 数据库中保存一张只追加的 `audit_events` 表，记录时间、issuer、操作人或客户端、动作、对象、结果和失败原因。
+- 改变授权、客户端、密钥、角色和用户安全状态的审计与状态变更在同一事务提交；审计写入失败时操作失败。
+- Back-Channel Logout 等异步动作使用持久任务重试，最长间隔 1 小时；首次失败和最终送达写入审计，本地撤销不因通知失败回退。
+- 审计查询只读，不提供业务更新或删除接口；清理由独立维护账号按部署保留策略执行。
 
-Core 不签发 refresh token，也没有远程撤销单个浏览器 SSO 会话或已签发 OIDC token 的机制。退出登录只清除当前浏览器的 SSO Cookie，不会退出其他浏览器，也不会撤销接入系统已经建立的本地会话。OIDC ID token 和 access token 的有效期固定为 5 分钟，到期后由接入系统重新发起 OIDC 授权。
+## 部署要求
 
-## 当前安全边界
-
-Core 当前是单实例服务，以下能力尚未实现：
-
-- 只有用户名和密码登录，没有 MFA。
-- 登录和授权接口没有应用级限流或账号锁定；外网入口应在外网 Portal 或前置 WAF 增加登录限流。
-- 没有 OIDC 审计事件，也没有按管理员身份的操作审计。
-- 没有 refresh token、token revocation、introspection 或远程会话撤销。禁用用户会阻止新的授权、授权码兑换和 UserInfo，但已签发 ID Token 最多继续有效 5 分钟，浏览器 SSO Cookie 默认最多 1 小时。
-- 只有一把活动 RSA 签名密钥，JWKS 不保留旧 key；更换私钥需要维护窗口。
-- 生产入口固定单实例 Core 加单个 PostgreSQL 库，多个 Core 副本共享写和数据库主备都没有验证。
-
-依赖方不能把 Core 的登录态当作自身会话。依赖方需要长期会话或设备凭据时，应自行定义有效期、重新验证和撤销策略。
-
-管理端禁用用户就是完整操作，不需要额外人工清单。只有要求已经建立的依赖方会话立即失效时，才需要依赖方提供撤销接口或使用更短的会话。
-
-## OIDC 网络入口
-
-Core 是唯一身份数据中心，但不是 OIDC issuer。Portal 按公开入口部署，可以只有一个，也可以有多个；每个公开 origin 使用自己的 issuer。Portal 负责 TLS、静态前端、API/OIDC 转发和两组入口路径判断，不保存用户、Token 或签名私钥，也不签发本地 Token。
-
-所有 Portal 共用 Core 的一把 RSA 私钥和同一份 JWKS，但登录 Cookie 都是 host-only，不共享登录态。Portal 转发到 Core 时用 `PUBLIC_ISSUER` 覆盖 Host，不信任客户端 Host 或 `X-Forwarded-Host`。Core 只接受 `OIDC_ISSUERS` 白名单内的 Host，直接访问 Core 后端地址的 OIDC 路径返回 `404`。
-
-Portal 终止 TLS 时会看到密码、Cookie、client secret 和 Token 响应，必须禁止记录或缓存这些内容。Core 本身不管理 TLS 证书。Portal 可以自己终止 TLS，也可以在受信网络或本机回环上使用 HTTP 监听，由前置反向代理终止 TLS；只配置一个 TLS 文件时启动失败。
-
-依赖方使用自己配置的 Portal issuer 做 discovery、authorize 和校验 `iss`。授权码和 access token 都绑定签发时的 issuer，跨 Portal 兑换返回 `invalid_grant`，跨 Portal 使用 access token 返回 `401 invalid_token`。
-
-每个 Portal 通过 `LOGIN_ENABLED` 和 `ADMIN_ENABLED` 两个环境变量控制登录和管理。Portal 命中禁用路由时直接返回 `403` 错误页，不转发给 Core；Core 不参与开关判断。关闭登录不撤销已签发 Token，也不影响依赖方本地会话；关闭管理不影响用户登录和 Syncer 同步。受信内网 Portal 可以开启管理，面向不受信网络的 Portal 必须设置 `ADMIN_ENABLED=false`。
-
-## 传输要求
-
-Core 必须位于 TLS 后面。Syncer 调用 `/api/syncer/sync` 获取凭据材料时，响应不能经过明文 HTTP，Portal、日志、tracing、错误回显和崩溃 dump 不记录响应体。
-
-Syncer 仅通过 `ldap://<FQDN>:389` 访问域控，并以 `NetworkService` 下的主机计算机账号发起 Kerberos GSS-API 认证。域控 FQDN 必须对应 LDAP SPN；GSS-API 协商的保密层失败即停止该批次，不回退到 Simple Authentication、NTLM、LDAP over TLS 或 StartTLS。
-
-## 日志和诊断
-
-应用、Portal、tracing、错误回显和崩溃 dump 不得记录普通用户 token、OIDC access token、ID token、授权码、客户端 secret、SSO Cookie、CSRF token 或完整授权请求。排障日志只保留必要的请求标识、端点、结果状态和不含凭据的错误分类。
-
-## 权限边界
-
-普通用户 token 只用于本人资料和本人改密接口。普通用户不能选择其他用户，也不能修改工号、账号名、显示名、组织归属、启用状态、组成员或域配置。
-
-管理入口必须使用独立保护，不能复用普通用户 token。域、OU、用户、组、管理员代设密码和同步状态查询接口都属于管理面。
-
-内网管理可以复用内网 Portal，但外网入口不得暴露管理面。Core 只校验 `MANAGEMENT_TOKEN`，不判断请求来源网络；来源限制由 Portal、防火墙、VLAN 或 VPN 负责。
-
-域管理员只向 `<DOMAIN>\<SYNCER-HOST>$` 委派镜像根和隔离 OU 内的必要权限，不使用 `superuser`、其他内置本地服务身份或本地账户。权限包括创建、移动、属性写入、组成员写入、禁用和 Reset Password，且不得扩展到委派范围外。
+- 生产环境必须替换所有示例密码和密钥，使用高熵随机值并限制配置文件权限。
+- Core 独占一个 PostgreSQL 数据库；Portal 与 Syncer 不持有数据库凭据。
+- Core 的 HTTP 监听端口只对 Portal 或受信反向代理开放，不直接暴露浏览器入口；不被信任的网络中的 Portal 必须关闭管理页面（`ADMIN_ENABLED=false`）。
+- TLS 终止可在 Portal 自身或前置代理完成；公开 issuer 必须保持 HTTPS origin 稳定。
+- 根密钥文件以只读卷挂载给 Core；缺失、不可读或无法解密活动签名密钥时拒绝启动。
