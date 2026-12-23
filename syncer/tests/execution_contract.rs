@@ -20,7 +20,7 @@ async fn executor_runs_directory_plan_in_contract_order() {
         calls: Arc::clone(&calls),
         opened_batches: Arc::clone(&opened_batches),
         fail_kind: None,
-        fail_password_employee_id: None,
+        fail_password_person_id: None,
     };
     let executor = DirectoryExecutor::new(client);
     let plan =
@@ -57,7 +57,7 @@ async fn executor_retires_deleted_users() {
         calls: Arc::clone(&calls),
         opened_batches: Arc::clone(&opened_batches),
         fail_kind: None,
-        fail_password_employee_id: None,
+        fail_password_person_id: None,
     };
     let executor = DirectoryExecutor::new(client);
     let batch = DirectoryBatch {
@@ -68,7 +68,7 @@ async fn executor_retires_deleted_users() {
         users: Vec::new(),
         groups: Vec::new(),
         deleted_users: vec![DeletedUser {
-            employee_id: "1001".to_string(),
+            person_id: "1001".to_string(),
             changed_revision: 1,
         }],
         has_more: false,
@@ -93,7 +93,7 @@ async fn failed_directory_operation_is_reported_without_running_later_operations
         calls: Arc::new(Mutex::new(Vec::new())),
         opened_batches: Arc::new(Mutex::new(0)),
         fail_kind: Some(DirectoryOperationKind::EnsureUser),
-        fail_password_employee_id: None,
+        fail_password_person_id: None,
     };
     let plan =
         DirectoryPlan::try_from_batch(&directory_batch(12), &DomainDirectoryConfig::example())
@@ -111,7 +111,7 @@ async fn failed_directory_operation_is_reported_without_running_later_operations
     assert_eq!(result.summary.skipped, 3);
     let failure = result.failure.unwrap();
     assert_eq!(failure.operation, "ensure_user");
-    assert_eq!(failure.subject, "1001");
+    assert_eq!(failure.subject, "person-1001");
     assert!(failure.detail.contains("LDAP permission denied"));
 }
 
@@ -123,26 +123,26 @@ async fn credential_batch_stops_at_first_password_failure() {
         calls: Arc::clone(&calls),
         opened_batches: Arc::clone(&opened_batches),
         fail_kind: None,
-        fail_password_employee_id: Some("1002"),
+        fail_password_person_id: Some("1002"),
     };
     let batch = CredentialBatch {
         server_revision: 3,
         batch_revision: 3,
         credentials: vec![
             CredentialEntry {
-                employee_id: "1001".to_string(),
+                person_id: "1001".to_string(),
                 plaintext_password: "FirstPass123!".to_string(),
                 status: UserStatus::Active,
                 changed_revision: 1,
             },
             CredentialEntry {
-                employee_id: "1002".to_string(),
+                person_id: "1002".to_string(),
                 plaintext_password: "SecondPass123!".to_string(),
                 status: UserStatus::Active,
                 changed_revision: 2,
             },
             CredentialEntry {
-                employee_id: "1003".to_string(),
+                person_id: "1003".to_string(),
                 plaintext_password: "ThirdPass123!".to_string(),
                 status: UserStatus::Active,
                 changed_revision: 3,
@@ -327,7 +327,7 @@ struct RecordingDirectoryClient {
     calls: Arc<Mutex<Vec<String>>>,
     opened_batches: Arc<Mutex<u32>>,
     fail_kind: Option<DirectoryOperationKind>,
-    fail_password_employee_id: Option<&'static str>,
+    fail_password_person_id: Option<&'static str>,
 }
 
 struct SlowDirectoryClient;
@@ -403,8 +403,8 @@ impl DirectoryBatchSession for RecordingDirectoryBatch {
             .calls
             .lock()
             .unwrap()
-            .push(format!("password:{}", credential.employee_id));
-        if self.0.fail_password_employee_id == Some(credential.employee_id.as_str()) {
+            .push(format!("password:{}", credential.person_id));
+        if self.0.fail_password_person_id == Some(credential.person_id.as_str()) {
             anyhow::bail!("password denied");
         }
 
@@ -424,7 +424,7 @@ fn directory_batch(batch_revision: u64) -> DirectoryBatch {
         }],
         organizational_unit_dns: std::collections::BTreeMap::new(),
         users: vec![User {
-            employee_id: "1001".to_string(),
+            person_id: "person-1001".to_string(),
             username: "zhangsan".to_string(),
             display_name: "Zhang San".to_string(),
             surname: "Zhang".to_string(),
@@ -440,7 +440,7 @@ fn directory_batch(batch_revision: u64) -> DirectoryBatch {
             id: "dev".to_string(),
             name: "Developers".to_string(),
             organizational_unit_id: "ou-rd".to_string(),
-            member_employee_ids: vec!["1001".to_string()],
+            member_person_ids: vec!["person-1001".to_string()],
             changed_revision: batch_revision,
         }],
         deleted_users: Vec::new(),

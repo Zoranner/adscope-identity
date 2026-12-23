@@ -40,8 +40,6 @@ fn cli_parses_console_service_and_version_commands() {
             "syncer-a-key",
             "--domain-controller-ldap-url",
             "ldap://dc01.example.com:389",
-            "--match-legacy-users-by-username",
-            "1",
         ])
         .unwrap(),
         SyncerCommand::Configure {
@@ -51,7 +49,6 @@ fn cli_parses_console_service_and_version_commands() {
                 directory_domain_id: "domain-a".to_string(),
                 syncer_access_key: "syncer-a-key".to_string(),
                 domain_controller_ldap_url: "ldap://dc01.example.com:389".to_string(),
-                match_legacy_users_by_username: true,
             },
         }
     );
@@ -73,8 +70,6 @@ fn cli_accepts_installer_short_flags() {
             "syncer-a-key",
             "--ldap",
             "ldap://dc01.example.com:389",
-            "--legacy-users",
-            "1",
         ])
         .unwrap(),
         SyncerCommand::Configure {
@@ -84,7 +79,6 @@ fn cli_accepts_installer_short_flags() {
                 directory_domain_id: "domain-a".to_string(),
                 syncer_access_key: "syncer-a-key".to_string(),
                 domain_controller_ldap_url: "ldap://dc01.example.com:389".to_string(),
-                match_legacy_users_by_username: true,
             },
         }
     );
@@ -102,7 +96,6 @@ fn configure_command_writes_complete_runtime_environment_file() {
         directory_domain_id: "domain-a".to_string(),
         syncer_access_key: "syncer-a-key".to_string(),
         domain_controller_ldap_url: "ldap://dc01.example.com:389".to_string(),
-        match_legacy_users_by_username: false,
     };
 
     write_install_config(&runtime_dir, &config).unwrap();
@@ -112,7 +105,6 @@ fn configure_command_writes_complete_runtime_environment_file() {
     assert!(environment.contains("DIRECTORY_DOMAIN_ID=domain-a"));
     assert!(environment.contains("SYNCER_ACCESS_KEY=syncer-a-key"));
     assert!(environment.contains("DOMAIN_CONTROLLER_LDAP_URL=ldap://dc01.example.com:389"));
-    assert!(environment.contains("MATCH_LEGACY_USERS_BY_USERNAME=0"));
 
     let updated_config = SyncerInstallConfig {
         syncer_access_key: "updated-syncer-key".to_string(),

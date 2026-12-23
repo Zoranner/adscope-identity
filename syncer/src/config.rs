@@ -22,7 +22,6 @@ pub struct SyncerProcessConfig {
 pub struct LdapDirectoryConfig {
     pub url: String,
     pub server_fqdn: String,
-    pub adopt_existing_users_by_username: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,7 +30,6 @@ pub struct SyncerInstallConfig {
     pub directory_domain_id: String,
     pub syncer_access_key: String,
     pub domain_controller_ldap_url: String,
-    pub match_legacy_users_by_username: bool,
 }
 
 const DEFAULT_STATE_PATH: &str = "adscope-syncer-state.json";
@@ -46,12 +44,11 @@ pub fn write_install_config(
     fs::create_dir_all(runtime_dir)?;
 
     let environment = format!(
-        "CORE_URL={}\nCORE_REQUEST_TIMEOUT_SECONDS={DEFAULT_TIMEOUT_SECONDS}\nDIRECTORY_DOMAIN_ID={}\nSYNCER_ACCESS_KEY={}\nSYNC_INTERVAL_SECONDS={DEFAULT_TIMEOUT_SECONDS}\nDIRECTORY_OPERATION_TIMEOUT_SECONDS={DEFAULT_TIMEOUT_SECONDS}\nDOMAIN_CONTROLLER_LDAP_URL={}\nMATCH_LEGACY_USERS_BY_USERNAME={}\n",
+        "CORE_URL={}\nCORE_REQUEST_TIMEOUT_SECONDS={DEFAULT_TIMEOUT_SECONDS}\nDIRECTORY_DOMAIN_ID={}\nSYNCER_ACCESS_KEY={}\nSYNC_INTERVAL_SECONDS={DEFAULT_TIMEOUT_SECONDS}\nDIRECTORY_OPERATION_TIMEOUT_SECONDS={DEFAULT_TIMEOUT_SECONDS}\nDOMAIN_CONTROLLER_LDAP_URL={}\n",
         config.core_url,
         config.directory_domain_id,
         config.syncer_access_key,
         config.domain_controller_ldap_url,
-        u8::from(config.match_legacy_users_by_username),
     );
     let environment_path = runtime_dir.join(".env");
     let temporary_path = runtime_dir.join(".env.new");
@@ -140,13 +137,7 @@ impl SyncerProcessConfig {
         }
         let url = required_env("DOMAIN_CONTROLLER_LDAP_URL")?;
         let server_fqdn = parse_ldap_server_fqdn(&url)?;
-        let ldap = LdapDirectoryConfig {
-            url,
-            server_fqdn,
-            adopt_existing_users_by_username: std::env::var("MATCH_LEGACY_USERS_BY_USERNAME")
-                .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
-                .unwrap_or(false),
-        };
+        let ldap = LdapDirectoryConfig { url, server_fqdn };
 
         let mut config = Self::new(
             core_url,
@@ -184,10 +175,6 @@ impl fmt::Debug for LdapDirectoryConfig {
             .debug_struct("LdapDirectoryConfig")
             .field("url", &self.url)
             .field("server_fqdn", &self.server_fqdn)
-            .field(
-                "adopt_existing_users_by_username",
-                &self.adopt_existing_users_by_username,
-            )
             .finish()
     }
 }
@@ -247,14 +234,9 @@ fn reject_retired_environment_variables() -> anyhow::Result<()> {
         ("ADSCOPE_CONNECTOR_DRY_RUN", None),
         ("ADSS_LDAP_URL", Some("DOMAIN_CONTROLLER_LDAP_URL")),
         ("ADSCOPE_LDAP_URL", Some("DOMAIN_CONTROLLER_LDAP_URL")),
-        (
-            "ADSS_ADOPT_EXISTING_USERS_BY_USERNAME",
-            Some("MATCH_LEGACY_USERS_BY_USERNAME"),
-        ),
-        (
-            "ADSCOPE_ADOPT_EXISTING_USERS_BY_USERNAME",
-            Some("MATCH_LEGACY_USERS_BY_USERNAME"),
-        ),
+        ("MATCH_LEGACY_USERS_BY_USERNAME", None),
+        ("ADSS_ADOPT_EXISTING_USERS_BY_USERNAME", None),
+        ("ADSCOPE_ADOPT_EXISTING_USERS_BY_USERNAME", None),
         ("ADSS_LDAP_BIND_DN", None),
         ("ADSCOPE_LDAP_BIND_DN", None),
         ("ADSS_LDAP_BIND_PASSWORD", None),

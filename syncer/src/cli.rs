@@ -34,7 +34,6 @@ impl SyncerCommand {
         let mut directory_domain_id = None;
         let mut syncer_access_key = None;
         let mut domain_controller_ldap_url = None;
-        let mut match_legacy_users_by_username = false;
 
         while let Some(argument) = arguments.next() {
             match argument.to_string_lossy().as_ref() {
@@ -76,17 +75,6 @@ impl SyncerCommand {
                         "--domain-controller-ldap-url",
                     )?);
                 }
-                "--match-legacy-users-by-username" | "--legacy-users" => {
-                    let value =
-                        required_argument(&mut arguments, "--match-legacy-users-by-username")?;
-                    match_legacy_users_by_username = match value.as_str() {
-                        "1" | "true" => true,
-                        "0" | "false" => false,
-                        _ => anyhow::bail!(
-                            "--match-legacy-users-by-username must be 0, 1, false, or true"
-                        ),
-                    };
-                }
                 "--version" => {
                     if version {
                         anyhow::bail!("--version can only be specified once");
@@ -125,7 +113,6 @@ impl SyncerCommand {
                         domain_controller_ldap_url,
                         "--domain-controller-ldap-url",
                     )?,
-                    match_legacy_users_by_username,
                 },
             });
         }

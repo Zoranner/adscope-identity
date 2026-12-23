@@ -294,7 +294,7 @@ where
                 summary.skipped += (batch.credentials.len() - index - 1) as u32;
                 failure = Some(ExecutionFailure {
                     operation: "set_password",
-                    subject: credential.employee_id.clone(),
+                    subject: credential.person_id.clone(),
                     detail: format!("{error:#}"),
                 });
                 break;
@@ -304,7 +304,7 @@ where
                 summary.skipped += (batch.credentials.len() - index - 1) as u32;
                 failure = Some(ExecutionFailure {
                     operation: "set_password",
-                    subject: credential.employee_id.clone(),
+                    subject: credential.person_id.clone(),
                     detail: format!(
                         "operation timed out after {} seconds",
                         operation_timeout.as_secs_f64()
