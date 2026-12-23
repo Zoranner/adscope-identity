@@ -1,3 +1,5 @@
+use std::net::SocketAddr;
+
 use adscope_portal::{AppState, Config, ListenerTls, router};
 use anyhow::Context;
 use axum_server::tls_rustls::RustlsConfig;
@@ -19,9 +21,8 @@ async fn main() -> anyhow::Result<()> {
 
     tracing::info!(
         %listen_addr,
-        core_url = %config.core_url,
+        center_url = %config.center_url,
         public_issuer = config.public_issuer.origin(),
-        portal_access_key_configured = config.portal_access_key.is_some(),
         login_enabled = config.login_enabled,
         admin_enabled = config.admin_enabled,
         "starting Adscope Portal"
@@ -36,12 +37,12 @@ async fn main() -> anyhow::Result<()> {
                 .await
                 .context("failed to load TLS certificate or key")?;
             axum_server::bind_rustls(listen_addr, tls)
-                .serve(router(state).into_make_service())
+                .serve(router(state).into_make_service_with_connect_info::<SocketAddr>())
                 .await?;
         }
         ListenerTls::Http => {
             axum_server::bind(listen_addr)
-                .serve(router(state).into_make_service())
+                .serve(router(state).into_make_service_with_connect_info::<SocketAddr>())
                 .await?;
         }
     }

@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+adscope-issuer = { path = "../crates/issuer" }
 anyhow.workspace = true
 axum.workspace = true
 axum-server = { version = "0.8.0", features = ["tls-rustls-no-provider"] }
