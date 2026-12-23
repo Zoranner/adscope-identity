@@ -9,7 +9,7 @@
 ## 依据
 
 - 设计文档与重构计划确定的最终状态、非目标和验证方式。
-- 当前分支 `master`，HEAD `bab1932`，本次改动均未提交；首次验收日期为 2026-12-18，第三方客户端互操作补验日期为 2026-12-21，Back-Channel Logout 退避与审计补验日期为 2026-12-23。
+- 验收对象为基于 `bab1932` 的三部署重构工作树，重构改动已拆分为提交；首次验收日期为 2026-12-18，第三方客户端互操作补验日期为 2026-12-21，Back-Channel Logout 退避与审计补验日期为 2026-12-23。
 - 当前工作树中的源码、数据库 schema、部署模板、发布工作流、测试与文档。
 
 ## 边界
@@ -21,7 +21,7 @@
 - 未做生产部署级进程重启、高并发压力、故障注入和备份恢复演练。
 - 第三方 OIDC 客户端互操作在临时互操作实例上完成：实例使用当前 `adscope-core` 的 `build_router` 与 PostgreSQL，身份和会话由测试替身提供，经临时 HTTPS 代理注入 Portal 工作负载凭据；未使用真实 Portal 进程、真实浏览器登录页或真实身份存储。
 - 2026-10-21 的历史设计/计划文档保留其历史 `employee_id` 术语；当前源码、数据库 schema、部署模板、现行参考文档和操作指南中不存在该标识。
-- 本次未提交、推送、打标签、发布镜像或部署。
+- 验收阶段未推送、打标签、发布镜像或部署。
 
 ## 验收标准
 
@@ -101,7 +101,7 @@ cargo test -p adscope-core --test oidc_contract --locked -- --ignored
 
 其他核对结果：
 
-- 3 个发布包 `adscope-core`、`adscope-portal`、`adscope-syncer` 当前版本均为 `0.4.2`，与 Compose 镜像 tag 一致。
+- 3 个发布包 `adscope-core`、`adscope-portal`、`adscope-syncer` 验收时版本均为 `0.4.2`，与 Compose 镜像 tag 一致。
 - `.github/workflows/release.yml` 与 2 份 `docker-compose.yml` 通过 Bun 1.4.5 YAML 解析；本机没有 Docker，未执行 `docker compose config` 或镜像构建。
 - `portal/static` 与 `portal/web/.output/public` 均为 64 个文件，路径集合和 SHA-256 完全一致。
 - `git diff --check` 无输出；`cargo fmt --check`、三套 Clippy 均退出码 0。
