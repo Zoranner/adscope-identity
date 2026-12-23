@@ -10,7 +10,7 @@
 
 **Tech Stack:** Rust 2024、Axum、SeaORM、SQLite、reqwest、axum-server、Bun/Nuxt（本次不修改前端源码）。
 
-**Spec:** `docs/superpowers/specs/2026-10-21-core-portal-multi-issuer-design.md`
+**Spec:** `docs/specs/2026-10-21-core-portal-multi-issuer-design.md`
 
 ## Global Constraints
 
