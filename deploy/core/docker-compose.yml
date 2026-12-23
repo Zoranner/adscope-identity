@@ -1,6 +1,6 @@
 services:
   core:
-    image: ghcr.io/zoranner/adscope-core:0.4.2
+    image: ghcr.io/zoranner/adscope-core:0.5.0
     container_name: adscope-core
     restart: unless-stopped
     depends_on:

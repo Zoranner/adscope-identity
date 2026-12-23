@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "adscope-core"
-version = "0.4.2"
+version = "0.5.0"
 dependencies = [
  "adscope-issuer",
  "adscope-protocol",
@@ -48,7 +48,7 @@ dependencies = [
 
 [[package]]
 name = "adscope-portal"
-version = "0.4.2"
+version = "0.5.0"
 dependencies = [
  "adscope-issuer",
  "anyhow",
@@ -89,7 +89,7 @@ dependencies = [
 
 [[package]]
 name = "adscope-syncer"
-version = "0.4.2"
+version = "0.5.0"
 dependencies = [
  "adscope-protocol",
  "anyhow",
