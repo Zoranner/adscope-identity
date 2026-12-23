@@ -1,4 +1,4 @@
-use sea_orm::DbBackend;
+use sea_orm::{ConnectionTrait, DbBackend, QueryResult, Statement, sea_query::Value};
 
 /// SeaORM 只会为 AST 查询按方言生成占位符，手写 `Statement` 的 SQL 原样下发。
 /// 手写 SQL 统一写 `?`，连接 PostgreSQL 时在这里换成 `$n`。
@@ -53,6 +53,39 @@ pub(crate) fn bind_placeholders(backend: DbBackend, sql: &str) -> String {
         }
     }
     bound
+}
+
+pub(crate) async fn exec<C: ConnectionTrait>(
+    connection: &C,
+    sql: &str,
+    values: Vec<Value>,
+) -> anyhow::Result<u64> {
+    let backend = connection.get_database_backend();
+    let statement =
+        Statement::from_sql_and_values(backend, bind_placeholders(backend, sql), values);
+    Ok(connection.execute_raw(statement).await?.rows_affected())
+}
+
+pub(crate) async fn one<C: ConnectionTrait>(
+    connection: &C,
+    sql: &str,
+    values: Vec<Value>,
+) -> anyhow::Result<Option<QueryResult>> {
+    let backend = connection.get_database_backend();
+    let statement =
+        Statement::from_sql_and_values(backend, bind_placeholders(backend, sql), values);
+    Ok(connection.query_one_raw(statement).await?)
+}
+
+pub(crate) async fn all<C: ConnectionTrait>(
+    connection: &C,
+    sql: &str,
+    values: Vec<Value>,
+) -> anyhow::Result<Vec<QueryResult>> {
+    let backend = connection.get_database_backend();
+    let statement =
+        Statement::from_sql_and_values(backend, bind_placeholders(backend, sql), values);
+    Ok(connection.query_all_raw(statement).await?)
 }
 
 #[cfg(test)]

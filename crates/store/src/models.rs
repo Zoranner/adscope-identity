@@ -1,63 +1,5 @@
-use adscope_protocol::{User, UserStatus};
+use adscope_protocol::{AdminRole, UserStatus};
 use serde::{Deserialize, Serialize};
-use std::fmt;
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum OAuthClientType {
-    Web,
-    Desktop,
-}
-
-#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct OAuthClientRecord {
-    pub client_id: String,
-    pub name: String,
-    pub client_type: OAuthClientType,
-    pub client_secret_hash: Option<String>,
-    pub redirect_uris: Vec<String>,
-    pub allowed_scopes: Vec<String>,
-    pub enabled: bool,
-}
-
-impl fmt::Debug for OAuthClientRecord {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("OAuthClientRecord")
-            .field("client_id", &self.client_id)
-            .field("name", &self.name)
-            .field("client_type", &self.client_type)
-            .field(
-                "client_secret_hash_present",
-                &self.client_secret_hash.is_some(),
-            )
-            .field("redirect_uris", &self.redirect_uris)
-            .field("allowed_scopes", &self.allowed_scopes)
-            .field("enabled", &self.enabled)
-            .finish()
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct AuthorizationCodeRecord {
-    pub code_hash: String,
-    pub issuer: String,
-    pub client_id: String,
-    pub employee_id: String,
-    pub redirect_uri: String,
-    pub scopes: Vec<String>,
-    pub nonce: String,
-    pub code_challenge: String,
-    pub auth_time: i64,
-    pub expires_at: i64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AuthorizationCodeExchange {
-    pub code: AuthorizationCodeRecord,
-    pub client: Option<OAuthClientRecord>,
-    pub user: Option<User>,
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DomainRecord {
@@ -67,15 +9,15 @@ pub struct DomainRecord {
     pub mirror_root_dn: String,
     pub quarantine_ou_dn: String,
     pub upn_suffix: String,
-    pub employee_id_attribute: String,
+    pub person_id_attribute: String,
     pub managed_group_id_attribute: String,
     pub syncer_key_hash: String,
     pub applied_directory_revision: u64,
     pub applied_credential_revision: u64,
 }
 
-/// 域的工号属性默认值：未指定时使用，默认值只在这里定义。
-pub const DEFAULT_EMPLOYEE_ID_ATTRIBUTE: &str = "employeeID";
+/// 域的人员身份属性默认值：未指定时使用，默认值只在这里定义。
+pub const DEFAULT_PERSON_ID_ATTRIBUTE: &str = "extensionAttribute1";
 
 /// 域的受管组标识属性默认值：未指定时使用，默认值只在这里定义。
 pub const DEFAULT_MANAGED_GROUP_ID_ATTRIBUTE: &str = "adminDescription";
@@ -102,14 +44,27 @@ pub struct DomainPatch {
     pub mirror_root_dn: Option<String>,
     pub quarantine_ou_dn: Option<String>,
     pub upn_suffix: Option<String>,
-    pub employee_id_attribute: Option<String>,
+    pub person_id_attribute: Option<String>,
     pub managed_group_id_attribute: Option<String>,
     pub syncer_key_hash: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct UserDirectoryPatch {
-    pub employee_id: String,
+    pub person_id: String,
+    pub username: String,
+    pub display_name: String,
+    pub surname: String,
+    pub given_name: String,
+    pub email: Option<String>,
+    pub mobile: Option<String>,
+    pub telephone: Option<String>,
+    pub organizational_unit_id: String,
+    pub status: UserStatus,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct NewUserDirectory {
     pub username: String,
     pub display_name: String,
     pub surname: String,
@@ -123,7 +78,7 @@ pub struct UserDirectoryPatch {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct UserListFilter {
-    pub employee_id: Option<String>,
+    pub person_id: Option<String>,
     pub username: Option<String>,
     pub organizational_unit_id: Option<String>,
     pub status: Option<UserStatus>,
@@ -138,20 +93,19 @@ pub struct UserContactPatch {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct UserCredentialInput {
-    pub employee_id: String,
     pub password_ciphertext: String,
     pub password_verifier: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct UserCreateInput {
-    pub directory: UserDirectoryPatch,
+    pub directory: NewUserDirectory,
     pub credential: UserCredentialInput,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CredentialRecord {
-    pub employee_id: String,
+    pub person_id: String,
     pub password_ciphertext: String,
     pub password_verifier: String,
     pub changed_revision: u64,
@@ -159,7 +113,7 @@ pub struct CredentialRecord {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CredentialCiphertextEntry {
-    pub employee_id: String,
+    pub person_id: String,
     pub password_ciphertext: String,
     pub status: UserStatus,
     pub changed_revision: u64,
@@ -171,4 +125,70 @@ pub struct CredentialCiphertextBatch {
     pub batch_revision: u64,
     pub credentials: Vec<CredentialCiphertextEntry>,
     pub has_more: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PersonRoleRecord {
+    pub person_id: String,
+    pub role: AdminRole,
+    pub scope_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AuditEventInput {
+    pub issuer: Option<String>,
+    pub actor_person_id: Option<String>,
+    pub actor_client_id: Option<String>,
+    pub action: String,
+    pub outcome: String,
+    pub reason_code: Option<String>,
+    pub correlation_id: Option<String>,
+    pub target: Option<String>,
+    pub metadata: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AuditEventRecord {
+    pub id: String,
+    pub occurred_at: i64,
+    pub issuer: Option<String>,
+    pub actor_person_id: Option<String>,
+    pub actor_client_id: Option<String>,
+    pub action: String,
+    pub outcome: String,
+    pub reason_code: Option<String>,
+    pub correlation_id: Option<String>,
+    pub target: Option<String>,
+    pub metadata: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WebAuthnCredentialRecord {
+    pub credential_id: String,
+    pub person_id: String,
+    pub name: String,
+    pub public_key: String,
+    pub sign_count: u64,
+    pub created_at: i64,
+    pub last_used_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WebAuthnCredentialSummary {
+    pub credential_id: String,
+    pub name: String,
+    pub sign_count: u64,
+    pub created_at: i64,
+    pub last_used_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WebAuthnChallengeRecord {
+    pub challenge_id: String,
+    pub person_id: String,
+    pub issuer: String,
+    pub purpose: String,
+    pub challenge: String,
+    pub expires_at: i64,
+    pub used_at: Option<i64>,
 }

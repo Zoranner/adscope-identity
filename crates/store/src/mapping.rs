@@ -32,7 +32,7 @@ pub(crate) fn domain_active_model(
         mirror_root_dn: Set(record.mirror_root_dn),
         quarantine_ou_dn: Set(record.quarantine_ou_dn),
         upn_suffix: Set(record.upn_suffix),
-        employee_id_attribute: Set(record.employee_id_attribute),
+        person_id_attribute: Set(record.person_id_attribute),
         managed_group_id_attribute: Set(record.managed_group_id_attribute),
         syncer_key_hash: Set(record.syncer_key_hash),
         applied_directory_revision: Set(u64_to_i64_revision(record.applied_directory_revision)?),
@@ -51,7 +51,7 @@ impl TryFrom<entities::domain::Model> for DomainRecord {
             mirror_root_dn: model.mirror_root_dn,
             quarantine_ou_dn: model.quarantine_ou_dn,
             upn_suffix: model.upn_suffix,
-            employee_id_attribute: model.employee_id_attribute,
+            person_id_attribute: model.person_id_attribute,
             managed_group_id_attribute: model.managed_group_id_attribute,
             syncer_key_hash: model.syncer_key_hash,
             applied_directory_revision: i64_to_u64_revision(model.applied_directory_revision)?,
@@ -78,7 +78,7 @@ impl TryFrom<entities::user::Model> for User {
 
     fn try_from(model: entities::user::Model) -> anyhow::Result<Self> {
         Ok(Self {
-            employee_id: model.employee_id,
+            person_id: model.person_id,
             username: model.username,
             display_name: model.display_name,
             surname: model.surname,
@@ -101,7 +101,7 @@ impl TryFrom<entities::group::Model> for Group {
             id: model.id,
             name: model.name,
             organizational_unit_id: model.organizational_unit_id,
-            member_employee_ids: serde_json::from_str(&model.member_employee_ids)?,
+            member_person_ids: serde_json::from_str(&model.member_person_ids)?,
             changed_revision: i64_to_u64_revision(model.changed_revision)?,
         })
     }
@@ -112,7 +112,7 @@ impl TryFrom<entities::user_credential::Model> for CredentialRecord {
 
     fn try_from(model: entities::user_credential::Model) -> anyhow::Result<Self> {
         Ok(Self {
-            employee_id: model.employee_id,
+            person_id: model.person_id,
             password_ciphertext: model.password_ciphertext,
             password_verifier: model.password_verifier,
             changed_revision: i64_to_u64_revision(model.changed_revision)?,
