@@ -1,99 +1,252 @@
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use adscope_issuer::constant_time_eq;
+use aes_gcm::{
+    Aes256Gcm, Nonce,
+    aead::{Aead, KeyInit},
+};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use hmac::{Hmac, Mac};
 use rand::{TryRngCore, rngs::OsRng};
-use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use url::{Host, Url};
 
-const CSRF_PREFIX: &str = "adscope-csrf:v1";
+pub(crate) fn now_unix_seconds() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs() as i64)
+        .unwrap_or_default()
+}
 
-type HmacSha256 = Hmac<Sha256>;
-
-pub fn random_urlsafe(bytes: usize) -> anyhow::Result<String> {
-    let mut random = vec![0_u8; bytes];
+pub(crate) fn random_bytes(len: usize) -> anyhow::Result<Vec<u8>> {
+    let mut bytes = vec![0_u8; len];
     OsRng
-        .try_fill_bytes(&mut random)
+        .try_fill_bytes(&mut bytes)
         .map_err(|error| anyhow::anyhow!("operating system random source unavailable: {error}"))?;
-    Ok(URL_SAFE_NO_PAD.encode(random))
+    Ok(bytes)
 }
 
-pub fn sha256_token(value: impl AsRef<[u8]>) -> String {
-    format!("sha256:{}", hex::encode(Sha256::digest(value.as_ref())))
+pub(crate) fn random_urlsafe(len: usize) -> anyhow::Result<String> {
+    Ok(URL_SAFE_NO_PAD.encode(random_bytes(len)?))
 }
 
-pub fn pkce_s256(verifier: &str) -> String {
+pub(crate) fn random_id() -> String {
+    let bytes = random_bytes(16).expect("operating system random source must be available");
+    hex::encode(bytes)
+}
+
+pub(crate) fn sha256_hex(value: &str) -> String {
+    hex::encode(Sha256::digest(value.as_bytes()))
+}
+
+pub(crate) fn sha256_token(value: &str) -> String {
+    format!("sha256:{}", sha256_hex(value))
+}
+
+pub(crate) fn pkce_s256(verifier: &str) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
 }
 
-#[derive(Clone)]
-pub struct CsrfSigner {
-    key: Vec<u8>,
+pub(crate) fn encrypt_secret(
+    root_key: &[u8; 32],
+    aad: &str,
+    plaintext: &[u8],
+) -> anyhow::Result<String> {
+    let cipher = Aes256Gcm::new_from_slice(root_key)?;
+    let nonce_bytes = random_bytes(12)?;
+    let nonce = Nonce::from_slice(&nonce_bytes);
+    let mut payload = Vec::with_capacity(aad.len() + 1 + plaintext.len());
+    payload.extend_from_slice(aad.as_bytes());
+    payload.push(0);
+    payload.extend_from_slice(plaintext);
+    let ciphertext = cipher
+        .encrypt(nonce, payload.as_slice())
+        .map_err(|_| anyhow::anyhow!("failed to encrypt secret"))?;
+    Ok(format!(
+        "v1:{}:{}",
+        hex::encode(nonce_bytes),
+        hex::encode(ciphertext)
+    ))
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-struct CsrfPayload {
-    employee_id: String,
-    authorization_request_digest: String,
-    expires_at: u64,
+pub(crate) fn decrypt_secret(
+    root_key: &[u8; 32],
+    aad: &str,
+    ciphertext: &str,
+) -> anyhow::Result<Vec<u8>> {
+    let payload = ciphertext
+        .strip_prefix("v1:")
+        .ok_or_else(|| anyhow::anyhow!("unsupported key ciphertext"))?;
+    let (nonce_hex, ciphertext_hex) = payload
+        .split_once(':')
+        .ok_or_else(|| anyhow::anyhow!("invalid key ciphertext"))?;
+    let nonce_bytes = hex::decode(nonce_hex)?;
+    if nonce_bytes.len() != 12 {
+        anyhow::bail!("invalid key nonce");
+    }
+    let ciphertext = hex::decode(ciphertext_hex)?;
+    let cipher = Aes256Gcm::new_from_slice(root_key)?;
+    let mut payload = cipher
+        .decrypt(Nonce::from_slice(&nonce_bytes), ciphertext.as_slice())
+        .map_err(|_| anyhow::anyhow!("failed to decrypt secret"))?;
+    let prefix = format!("{aad}\0");
+    if payload.len() < prefix.len()
+        || !constant_time_eq(&payload[..prefix.len()], prefix.as_bytes())
+    {
+        anyhow::bail!("secret context does not match");
+    }
+    Ok(payload.split_off(prefix.len()))
 }
 
-impl CsrfSigner {
-    pub fn new(key: impl AsRef<[u8]>) -> anyhow::Result<Self> {
-        let key = key.as_ref();
-        anyhow::ensure!(!key.is_empty(), "CSRF signing key must not be empty");
-        HmacSha256::new_from_slice(key)?;
-        Ok(Self { key: key.to_vec() })
+pub(crate) fn validate_scopes(value: &str) -> anyhow::Result<Vec<String>> {
+    let trimmed = value.trim();
+    anyhow::ensure!(!trimmed.is_empty() && trimmed.len() <= 256, "invalid scope");
+    let scopes = trimmed.split(' ').collect::<Vec<_>>();
+    anyhow::ensure!(
+        scopes.len() <= 5 && scopes.iter().all(|scope| !scope.is_empty()),
+        "invalid scope list"
+    );
+    anyhow::ensure!(
+        scopes.iter().all(|scope| matches!(
+            *scope,
+            "openid" | "profile" | "email" | "groups" | "offline_access"
+        )),
+        "unsupported scope"
+    );
+    anyhow::ensure!(scopes.contains(&"openid"), "openid scope is required");
+    let mut unique = scopes.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    anyhow::ensure!(unique.len() == scopes.len(), "duplicate scope");
+    Ok(scopes.into_iter().map(str::to_string).collect())
+}
+
+pub(crate) fn validate_client_id(value: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        (1..=128).contains(&value.chars().count())
+            && value.bytes().all(|byte| byte.is_ascii_graphic()),
+        "invalid client_id"
+    );
+    Ok(())
+}
+
+pub(crate) fn validate_client_name(value: &str) -> anyhow::Result<()> {
+    let count = value.trim().chars().count();
+    anyhow::ensure!((1..=100).contains(&count), "invalid client name");
+    Ok(())
+}
+
+pub(crate) fn validate_state(value: &str) -> anyhow::Result<()> {
+    anyhow::ensure!((1..=512).contains(&value.chars().count()), "invalid state");
+    Ok(())
+}
+
+pub(crate) fn validate_nonce(value: &str) -> anyhow::Result<()> {
+    anyhow::ensure!((1..=256).contains(&value.chars().count()), "invalid nonce");
+    Ok(())
+}
+
+pub(crate) fn validate_code_challenge(value: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        value.len() == 43
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')),
+        "invalid code challenge"
+    );
+    Ok(())
+}
+
+pub(crate) fn validate_code_verifier(value: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        (43..=128).contains(&value.len())
+            && value.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~')
+            }),
+        "invalid code verifier"
+    );
+    Ok(())
+}
+
+pub(crate) fn validate_redirect_uris(
+    client_type: &str,
+    redirect_uris: &[String],
+) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        (1..=10).contains(&redirect_uris.len()),
+        "redirect URI count must be 1..=10"
+    );
+    for uri in redirect_uris {
+        validate_redirect_uri_value(uri)?;
+        let url = Url::parse(uri)?;
+        if client_type == "public" && url.scheme() == "http" {
+            anyhow::ensure!(is_loopback(&url), "public HTTP redirect must be loopback");
+        } else {
+            anyhow::ensure!(url.scheme() == "https", "redirect URI must use HTTPS");
+        }
     }
+    Ok(())
+}
 
-    pub fn issue(
-        &self,
-        employee_id: &str,
-        authorization_request_digest: &str,
-        expires_at: u64,
-    ) -> anyhow::Result<String> {
-        let payload = CsrfPayload {
-            employee_id: employee_id.to_string(),
-            authorization_request_digest: authorization_request_digest.to_string(),
-            expires_at,
-        };
-        let payload = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&payload)?);
-        let signed = format!("{CSRF_PREFIX}.{payload}");
-        let mut mac = HmacSha256::new_from_slice(&self.key)?;
-        mac.update(signed.as_bytes());
-        let signature = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
-        Ok(format!("{signed}.{signature}"))
+pub(crate) fn validate_redirect_match(
+    registered: &[String],
+    requested: &str,
+) -> anyhow::Result<()> {
+    validate_redirect_uri_value(requested)?;
+    anyhow::ensure!(
+        registered.iter().any(|uri| uri == requested),
+        "redirect URI is not registered"
+    );
+    Ok(())
+}
+
+pub(crate) fn validate_post_logout_redirect_uris(uris: &[String]) -> anyhow::Result<()> {
+    anyhow::ensure!(uris.len() <= 10, "too many post logout redirect URIs");
+    for uri in uris {
+        validate_redirect_uri_value(uri)?;
+        let url = Url::parse(uri)?;
+        anyhow::ensure!(
+            url.scheme() == "https",
+            "post logout redirect must use HTTPS"
+        );
     }
+    Ok(())
+}
 
-    pub fn verify(
-        &self,
-        token: &str,
-        employee_id: &str,
-        authorization_request_digest: &str,
-        now: u64,
-    ) -> bool {
-        self.verify_inner(token, employee_id, authorization_request_digest, now)
-            .is_some()
-    }
+pub(crate) fn validate_backchannel_uri(uri: &str) -> anyhow::Result<()> {
+    let url = Url::parse(uri)?;
+    anyhow::ensure!(
+        url.scheme() == "https"
+            && url.host().is_some()
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.fragment().is_none(),
+        "back-channel logout URI must be an HTTPS URL without credentials or fragment"
+    );
+    Ok(())
+}
 
-    fn verify_inner(
-        &self,
-        token: &str,
-        employee_id: &str,
-        authorization_request_digest: &str,
-        now: u64,
-    ) -> Option<()> {
-        let (signed, signature) = token.rsplit_once('.')?;
-        let payload = signed.strip_prefix(&format!("{CSRF_PREFIX}."))?;
-        let signature = URL_SAFE_NO_PAD.decode(signature).ok()?;
-        let mut mac = HmacSha256::new_from_slice(&self.key).ok()?;
-        mac.update(signed.as_bytes());
-        mac.verify_slice(&signature).ok()?;
+pub(crate) fn userinfo_audience(issuer: &str) -> String {
+    format!("{issuer}/oauth2/userinfo")
+}
 
-        let payload = URL_SAFE_NO_PAD.decode(payload).ok()?;
-        let payload: CsrfPayload = serde_json::from_slice(&payload).ok()?;
-        (payload.employee_id == employee_id
-            && payload.authorization_request_digest == authorization_request_digest
-            && now <= payload.expires_at)
-            .then_some(())
+fn validate_redirect_uri_value(value: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(value.len() <= 2048, "redirect URI is too long");
+    let url = Url::parse(value)?;
+    anyhow::ensure!(
+        !url.cannot_be_a_base()
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.fragment().is_none(),
+        "invalid redirect URI"
+    );
+    Ok(())
+}
+
+fn is_loopback(url: &Url) -> bool {
+    match url.host() {
+        Some(Host::Ipv4(address)) => address.is_loopback(),
+        Some(Host::Ipv6(address)) => address.is_loopback(),
+        _ => false,
     }
 }
 
@@ -110,51 +263,38 @@ mod tests {
     }
 
     #[test]
-    fn random_urlsafe_has_expected_encoded_length_and_alphabet() {
-        let first = random_urlsafe(32).unwrap();
-        let second = random_urlsafe(32).unwrap();
-
-        assert_eq!(first.len(), 43);
-        assert!(
-            first
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-        );
-        assert_ne!(first, second);
-    }
-
-    #[test]
-    fn sha256_token_is_stable_and_namespaced() {
+    fn encrypted_secret_binds_context() {
+        let key = [7_u8; 32];
+        let encrypted = encrypt_secret(&key, "issuer|kid", b"private-key").unwrap();
         assert_eq!(
-            sha256_token("authorization-code"),
-            "sha256:595614278d7adc57bb92e28fa203a8a18d797a07684fdff75cbbf2a96ebf8577"
+            decrypt_secret(&key, "issuer|kid", &encrypted).unwrap(),
+            b"private-key"
         );
+        assert!(decrypt_secret(&key, "other|kid", &encrypted).is_err());
+        assert!(decrypt_secret(&[8_u8; 32], "issuer|kid", &encrypted).is_err());
     }
 
     #[test]
-    fn csrf_token_binds_subject_request_and_expiration() {
-        let signer = CsrfSigner::new("csrf-secret").unwrap();
-        let token = signer.issue("1001", "sha256:request-a", 1_060).unwrap();
-
-        assert!(signer.verify(&token, "1001", "sha256:request-a", 1_000));
-        assert!(!signer.verify(&token, "1002", "sha256:request-a", 1_000));
-        assert!(!signer.verify(&token, "1001", "sha256:request-b", 1_000));
-        assert!(!signer.verify(&token, "1001", "sha256:request-a", 1_061));
-    }
-
-    #[test]
-    fn csrf_token_rejects_tampering_and_malformed_payload() {
-        let signer = CsrfSigner::new("csrf-secret").unwrap();
-        let token = signer.issue("1001", "sha256:request-a", 1_060).unwrap();
-        let (signed, signature) = token.rsplit_once('.').unwrap();
-        let tampered = format!("{signed}.A{}", &signature[1..]);
-
-        assert!(!signer.verify(&tampered, "1001", "sha256:request-a", 1_000));
-        assert!(!signer.verify(
-            "adscope-csrf:v1.not-json.signature",
-            "1001",
-            "sha256:request-a",
-            1_000
-        ));
+    fn redirect_exact_match_and_loopback_rules_hold() {
+        validate_redirect_uris("public", &["http://127.0.0.1:41000/callback".to_string()]).unwrap();
+        assert!(
+            validate_redirect_uris(
+                "confidential",
+                &["http://127.0.0.1:41000/callback".to_string()],
+            )
+            .is_err()
+        );
+        validate_redirect_match(
+            &["https://client.example.com/cb?x=1".to_string()],
+            "https://client.example.com/cb?x=1",
+        )
+        .unwrap();
+        assert!(
+            validate_redirect_match(
+                &["https://client.example.com/cb?x=1".to_string()],
+                "https://client.example.com/cb?x=2",
+            )
+            .is_err()
+        );
     }
 }

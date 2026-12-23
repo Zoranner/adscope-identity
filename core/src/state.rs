@@ -1,193 +1,180 @@
-use std::{path::Path, sync::Arc};
+use std::{sync::Arc, time::Duration};
 
-use adscope_store::Repository;
+use adscope_issuer::IssuerRegistry;
+use adscope_store::{Repository, oidc::OidcStore, session::SessionStore};
 
-use crate::oidc::{OidcService, config::OidcConfig, crypto::CsrfSigner};
-use crate::password::{
-    BuiltInPasswordEncryption, DeterministicPasswordHash, PasswordEncryption, PasswordHashProvider,
-    password_encryption_from_env, password_hash_from_env,
+use crate::{
+    config::CoreConfig,
+    identity::IdentityService,
+    oidc::OidcSessionRevoker,
+    password::{
+        BuiltInPasswordEncryption, DeterministicPasswordHash, PasswordEncryption,
+        PasswordHashProvider, password_encryption_from_env, password_hash_from_env,
+    },
+    services::{IdentityApi, OidcRevoker, SessionApi},
+    session::StoreSessionService,
 };
-use crate::session::{ManagementSessionIssuer, UserSessionIssuer};
 
 const DEFAULT_BATCH_LIMIT: usize = 100;
 
 #[derive(Clone)]
 pub struct AppState {
     pub(crate) repository: Repository,
+    pub(crate) session_store: SessionStore,
+    pub(crate) oidc_store: OidcStore,
     pub(crate) batch_limit: usize,
     pub(crate) password_encryption: Arc<dyn PasswordEncryption>,
     pub(crate) password_hash: Arc<dyn PasswordHashProvider>,
-    pub(crate) user_sessions: UserSessionIssuer,
-    pub(crate) csrf_signer: CsrfSigner,
-    pub(crate) management_token: String,
-    pub(crate) management_sessions: ManagementSessionIssuer,
-    pub oidc: OidcService,
+    pub(crate) issuers: Arc<IssuerRegistry>,
+    pub(crate) config: Arc<CoreConfig>,
+    pub(crate) http: reqwest::Client,
+    pub(crate) identity_api: Arc<dyn IdentityApi>,
+    pub(crate) session_api: Arc<dyn SessionApi>,
+    pub(crate) oidc_revoker: Arc<dyn OidcRevoker>,
 }
 
 impl AppState {
-    pub fn from_env(repository: Repository) -> anyhow::Result<Self> {
-        crate::config::reject_retired_environment_variables()?;
-        Self::from_env_with_oidc(repository, OidcService::from_env()?)
+    pub fn from_config(
+        repository: Repository,
+        session_store: SessionStore,
+        oidc_store: OidcStore,
+        config: &CoreConfig,
+    ) -> anyhow::Result<Self> {
+        let password_encryption = password_encryption_from_env()?;
+        let password_hash = password_hash_from_env()?;
+        let issuers = Arc::new(config.issuers.clone());
+        let identity_api: Arc<dyn IdentityApi> = Arc::new(IdentityService::new(
+            repository.clone(),
+            password_hash.clone(),
+            issuers.clone(),
+        ));
+        let oidc_revoker: Arc<dyn OidcRevoker> = Arc::new(OidcSessionRevoker::new(
+            oidc_store.clone(),
+            Arc::new(config.clone()),
+        ));
+        let session_api: Arc<dyn SessionApi> = Arc::new(StoreSessionService::new(
+            session_store.clone(),
+            config.idle_ttl_seconds,
+            identity_api.clone(),
+            oidc_revoker.clone(),
+        ));
+        Ok(Self {
+            repository,
+            session_store,
+            oidc_store,
+            batch_limit: DEFAULT_BATCH_LIMIT,
+            password_encryption,
+            password_hash,
+            issuers,
+            config: Arc::new(config.clone()),
+            http: http_client()?,
+            identity_api,
+            session_api,
+            oidc_revoker,
+        })
     }
 
     #[doc(hidden)]
-    pub fn from_env_with_oidc_private_key_path_for_tests(
+    pub async fn new_for_tests(
         repository: Repository,
-        private_key_path: impl AsRef<Path>,
+        password_encryption_key: impl Into<String>,
+        issuers: IssuerRegistry,
+        session_api: Arc<dyn SessionApi>,
     ) -> anyhow::Result<Self> {
-        crate::config::reject_retired_environment_variables()?;
-        Self::from_env_with_oidc(
+        let session_store = SessionStore::connect("sqlite::memory:").await?;
+        let oidc_store = OidcStore::connect("sqlite::memory:").await?;
+        let config = CoreConfig::for_tests("sqlite::memory:".to_string(), issuers, [7_u8; 32]);
+        let password_hash: Arc<dyn PasswordHashProvider> = Arc::new(DeterministicPasswordHash);
+        let issuers = Arc::new(config.issuers.clone());
+        let identity_api: Arc<dyn IdentityApi> = Arc::new(IdentityService::new(
+            repository.clone(),
+            password_hash.clone(),
+            issuers.clone(),
+        ));
+        let oidc_revoker: Arc<dyn OidcRevoker> = Arc::new(OidcSessionRevoker::new(
+            oidc_store.clone(),
+            Arc::new(config.clone()),
+        ));
+        Ok(Self {
             repository,
-            OidcService::from_env_with_private_key_path(private_key_path.as_ref())?,
-        )
-    }
-
-    fn from_env_with_oidc(repository: Repository, oidc: OidcService) -> anyhow::Result<Self> {
-        let password_encryption = password_encryption_from_env()?;
-        let password_hash = password_hash_from_env()?;
-        let user_sessions = UserSessionIssuer::from_env()?;
-        let management_token = management_token_from_env()?;
-        Ok(Self::with_password_providers(
-            repository,
-            DEFAULT_BATCH_LIMIT,
-            password_encryption,
+            session_store,
+            oidc_store,
+            batch_limit: DEFAULT_BATCH_LIMIT,
+            password_encryption: Arc::new(BuiltInPasswordEncryption::new(password_encryption_key)),
             password_hash,
-            user_sessions,
-            management_token,
-            oidc,
-        ))
+            issuers,
+            config: Arc::new(config),
+            http: http_client()?,
+            identity_api,
+            session_api,
+            oidc_revoker,
+        })
     }
 
-    pub fn new_for_tests(
+    #[doc(hidden)]
+    #[allow(clippy::too_many_arguments)]
+    pub async fn new_for_tests_with_services(
         repository: Repository,
-        password_encryption_key: impl Into<String>,
-        oidc_issuer: &str,
-        oidc_private_key_pem: &[u8],
-    ) -> Self {
-        Self::with_password_providers(
+        session_store: SessionStore,
+        oidc_store: OidcStore,
+        config: CoreConfig,
+        identity_api: Arc<dyn IdentityApi>,
+        session_api: Arc<dyn SessionApi>,
+        oidc_revoker: Arc<dyn OidcRevoker>,
+    ) -> anyhow::Result<Self> {
+        Ok(Self {
             repository,
-            DEFAULT_BATCH_LIMIT,
-            Arc::new(BuiltInPasswordEncryption::new(password_encryption_key)),
-            Arc::new(DeterministicPasswordHash),
-            UserSessionIssuer::for_tests("test-user-session-key"),
-            "test-management-token".to_string(),
-            oidc_service_for_tests(oidc_issuer, oidc_private_key_pem),
-        )
+            session_store,
+            oidc_store,
+            batch_limit: DEFAULT_BATCH_LIMIT,
+            password_encryption: Arc::new(BuiltInPasswordEncryption::new(
+                "test-password-encryption-key-00000000000000000000000000000000",
+            )),
+            password_hash: Arc::new(DeterministicPasswordHash),
+            issuers: Arc::new(config.issuers.clone()),
+            config: Arc::new(config),
+            http: http_client()?,
+            identity_api,
+            session_api,
+            oidc_revoker,
+        })
     }
 
-    pub fn new_for_tests_with_issuers(
-        repository: Repository,
-        password_encryption_key: impl Into<String>,
-        oidc_issuers: &[&str],
-        oidc_private_key_pem: &[u8],
-    ) -> Self {
-        Self::with_password_providers(
-            repository,
-            DEFAULT_BATCH_LIMIT,
-            Arc::new(BuiltInPasswordEncryption::new(password_encryption_key)),
-            Arc::new(DeterministicPasswordHash),
-            UserSessionIssuer::for_tests("test-user-session-key"),
-            "test-management-token".to_string(),
-            oidc_service_for_tests_with_issuers(oidc_issuers, oidc_private_key_pem),
-        )
+    pub async fn initialize_keys(&self) -> anyhow::Result<()> {
+        crate::oidc::initialize_keys(self).await
     }
 
-    pub fn with_batch_limit_for_tests(
-        repository: Repository,
-        batch_limit: usize,
-        password_encryption_key: impl Into<String>,
-        oidc_issuer: &str,
-        oidc_private_key_pem: &[u8],
-    ) -> Self {
-        Self::with_password_providers(
-            repository,
-            batch_limit,
-            Arc::new(BuiltInPasswordEncryption::new(password_encryption_key)),
-            Arc::new(DeterministicPasswordHash),
-            UserSessionIssuer::for_tests("test-user-session-key"),
-            "test-management-token".to_string(),
-            oidc_service_for_tests(oidc_issuer, oidc_private_key_pem),
-        )
+    #[doc(hidden)]
+    pub fn identity_api(&self) -> Arc<dyn IdentityApi> {
+        self.identity_api.clone()
     }
 
-    pub fn new_for_tests_with_portal_access_keys(
-        repository: Repository,
-        password_encryption_key: impl Into<String>,
-        oidc_issuers: &[&str],
-        portal_access_keys: &[(&str, &str)],
-        oidc_private_key_pem: &[u8],
-    ) -> Self {
-        Self::with_password_providers(
-            repository,
-            DEFAULT_BATCH_LIMIT,
-            Arc::new(BuiltInPasswordEncryption::new(password_encryption_key)),
-            Arc::new(DeterministicPasswordHash),
-            UserSessionIssuer::for_tests("test-user-session-key"),
-            "test-management-token".to_string(),
-            oidc_service_for_tests_with_portal_access_keys(
-                oidc_issuers,
-                portal_access_keys,
-                oidc_private_key_pem,
-            ),
-        )
+    #[doc(hidden)]
+    pub fn session_api(&self) -> Arc<dyn SessionApi> {
+        self.session_api.clone()
     }
 
-    fn with_password_providers(
-        repository: Repository,
-        batch_limit: usize,
-        password_encryption: Arc<dyn PasswordEncryption>,
-        password_hash: Arc<dyn PasswordHashProvider>,
-        user_sessions: UserSessionIssuer,
-        management_token: String,
-        oidc: OidcService,
-    ) -> Self {
-        let csrf_signer = user_sessions.csrf_signer();
-        let management_sessions = ManagementSessionIssuer::from_management_token(&management_token);
-        Self {
-            repository,
-            batch_limit: batch_limit.max(1),
-            password_encryption,
-            password_hash,
-            user_sessions,
-            csrf_signer,
-            management_token,
-            management_sessions,
-            oidc,
-        }
+    pub async fn maintenance_once(&self) -> anyhow::Result<()> {
+        let _ = crate::oidc::deliver_backchannel_once(self).await?;
+        self.oidc_store
+            .purge_expired(crate::oidc::crypto::now_unix_seconds())
+            .await?;
+        self.session_store
+            .purge_expired(crate::session::now_unix_seconds())
+            .await?;
+        Ok(())
+    }
+
+    pub fn with_batch_limit(mut self, batch_limit: usize) -> Self {
+        self.batch_limit = batch_limit.max(1);
+        self
     }
 }
 
-fn oidc_service_for_tests(issuer: &str, private_key_pem: &[u8]) -> OidcService {
-    let config = OidcConfig::fixed_issuer_for_tests(issuer, private_key_pem.to_vec())
-        .expect("test OIDC configuration must be valid");
-    OidcService::new(config).expect("test OIDC private key must be valid")
-}
-
-fn oidc_service_for_tests_with_issuers(issuers: &[&str], private_key_pem: &[u8]) -> OidcService {
-    let config = OidcConfig::from_issuers(issuers, private_key_pem.to_vec(), false)
-        .expect("test OIDC configuration must be valid");
-    OidcService::new(config).expect("test OIDC private key must be valid")
-}
-
-fn oidc_service_for_tests_with_portal_access_keys(
-    issuers: &[&str],
-    portal_access_keys: &[(&str, &str)],
-    private_key_pem: &[u8],
-) -> OidcService {
-    let config = OidcConfig::from_issuers_with_portal_access_keys(
-        issuers,
-        portal_access_keys,
-        private_key_pem.to_vec(),
-    )
-    .expect("test OIDC configuration must be valid");
-    OidcService::new(config).expect("test OIDC private key must be valid")
-}
-
-fn management_token_from_env() -> anyhow::Result<String> {
-    let token = std::env::var("MANAGEMENT_TOKEN")
-        .map_err(|_| anyhow::anyhow!("MANAGEMENT_TOKEN is required"))?;
-    if token.trim().is_empty() {
-        anyhow::bail!("MANAGEMENT_TOKEN must not be empty");
-    }
-    Ok(token)
+fn http_client() -> anyhow::Result<reqwest::Client> {
+    Ok(reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(10))
+        .build()?)
 }
