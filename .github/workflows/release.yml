@@ -265,11 +265,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_NOTES: "Core image: ghcr.io/zoranner/adscope-core; Portal image: ghcr.io/zoranner/adscope-portal; Syncer: Windows x64 MSI installer."
         shell: bash
         run: |
           set -euo pipefail
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" release/* --clobber
+            gh release edit "$RELEASE_TAG" --notes "$RELEASE_NOTES"
           else
-            gh release create "$RELEASE_TAG" release/* --title "$RELEASE_TAG" --notes ""
+            gh release create "$RELEASE_TAG" release/* --title "$RELEASE_TAG" --notes "$RELEASE_NOTES"
           fi
