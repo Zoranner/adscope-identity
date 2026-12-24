@@ -265,13 +265,29 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
-          RELEASE_NOTES: "Core image: ghcr.io/zoranner/adscope-core; Portal image: ghcr.io/zoranner/adscope-portal; Syncer: Windows x64 MSI installer."
         shell: bash
         run: |
           set -euo pipefail
+          release_tags="$(
+            gh api --paginate "repos/${GITHUB_REPOSITORY}/tags?per_page=100" --jq '.[].name' \
+              | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+              | sort -V
+          )"
+          previous_tag="$(
+            awk -v current="$RELEASE_TAG" '
+              $0 == current { exit }
+              { previous = $0 }
+              END { print previous }
+            ' <<< "$release_tags"
+          )"
+          if [[ -n "$previous_tag" ]]; then
+            release_notes="**Full Changelog**: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/compare/${previous_tag}...${RELEASE_TAG}"
+          else
+            release_notes="**Full Changelog**: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commits/${RELEASE_TAG}"
+          fi
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" release/* --clobber
-            gh release edit "$RELEASE_TAG" --notes "$RELEASE_NOTES"
+            gh release edit "$RELEASE_TAG" --notes "$release_notes"
           else
-            gh release create "$RELEASE_TAG" release/* --title "$RELEASE_TAG" --notes "$RELEASE_NOTES"
+            gh release create "$RELEASE_TAG" release/* --title "$RELEASE_TAG" --notes "$release_notes"
           fi
